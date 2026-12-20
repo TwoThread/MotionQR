@@ -44,8 +44,43 @@ export function issueToken(now = Date.now()) {
   return { token, payload: TOKEN_PREFIX + token, expiresAt: expires * 1000 };
 }
 
+// Short tokens for codes that carry fewer bits (Nova): 8 bytes =
+//   2-byte expiry (low 16 bits of unix seconds) + 2 random bytes + 4-byte HMAC
+// in 11 base64url characters. The HMAC covers the full 4-byte expiry, which
+// the server rebuilds as the value nearest to now with those low bits.
+function shortMac(expires, rand) {
+  const body = Buffer.alloc(7);
+  body.write("S", 0);
+  body.writeUInt32BE(expires, 1);
+  rand.copy(body, 5);
+  return mac(body);
+}
+
+export function issueShortToken(now = Date.now()) {
+  const expires = Math.floor(now / 1000) + TTL_SECONDS;
+  const raw = Buffer.alloc(8);
+  raw.writeUInt16BE(expires & 0xffff, 0);
+  crypto.randomBytes(2).copy(raw, 2);
+  shortMac(expires, raw.subarray(2, 4)).copy(raw, 4);
+  const token = raw.toString("base64url");
+  return { token, payload: TOKEN_PREFIX + token, expiresAt: expires * 1000 };
+}
+
+function verifyShort(token, now) {
+  const raw = Buffer.from(token, "base64url");
+  if (raw.length !== 8) return "unknown";
+  const nowS = Math.floor(now / 1000);
+  let expires = (nowS & ~0xffff) | raw.readUInt16BE(0);
+  if (expires - nowS > 0x8000) expires -= 0x10000;
+  else if (nowS - expires > 0x8000) expires += 0x10000;
+  if (!crypto.timingSafeEqual(raw.subarray(4), shortMac(expires >>> 0, raw.subarray(2, 4)))) return "unknown";
+  if (expires * 1000 <= now) return "expired";
+  return "ok";
+}
+
 /** Check signature and expiry. Returns "ok", "expired" or "unknown". */
 export function verifyToken(token, now = Date.now()) {
+  if (typeof token === "string" && /^[A-Za-z0-9_-]{11}$/.test(token)) return verifyShort(token, now);
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{16}$/.test(token)) return "unknown";
   const raw = Buffer.from(token, "base64url");
   if (raw.length !== 12) return "unknown";

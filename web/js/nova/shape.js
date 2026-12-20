@@ -2,7 +2,7 @@
 // sits: the centre of the sphere's outline (not of its brightness, which
 // folds and highlights pull around) and its radius in every direction.
 
-export const BINS = 128;
+export const BINS = 120; // divisible by the 12 sectors
 const TAU = 2 * Math.PI;
 const QUANTILE = 0.97;
 

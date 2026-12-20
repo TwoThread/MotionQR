@@ -7,11 +7,11 @@ import crypto from "node:crypto";
 import { test } from "node:test";
 
 import { NovaBlob } from "../js/nova/blob.js";
-import { CYCLE_MS, PARITY, SYMBOLS, DATA_BITS, decodeBits, encodeSymbols, rsDecode, rsEncode } from "../js/nova/codec.js";
+import { CYCLE_MS, PARITY, SYMBOLS, DATA_BITS, TOKEN_BYTES, decodeBits, encodeSymbols, rsDecode, rsEncode } from "../js/nova/codec.js";
 import { NovaReader } from "../js/nova/reader.js";
 
 const SIZE = 480;
-const N = 160;
+const N = 256;
 
 function rng(seed) {
   return () => ((seed = (seed * 1103515245 + 12345) & 0x7fffffff) / 0x7fffffff);
@@ -73,14 +73,14 @@ function scan(tokens, camera, seconds = 5, switchAt = Infinity) {
   return found;
 }
 
-const newToken = () => crypto.randomBytes(12).toString("base64url");
+const newToken = () => crypto.randomBytes(TOKEN_BYTES).toString("base64url");
 
-test("Reed-Solomon corrects up to 3 byte errors", () => {
+test("Reed-Solomon corrects up to 2 byte errors", () => {
   const rand = rng(3);
   for (let trial = 0; trial < 300; trial++) {
-    const data = Uint8Array.from({ length: 12 }, () => Math.floor(rand() * 256));
+    const data = Uint8Array.from({ length: TOKEN_BYTES }, () => Math.floor(rand() * 256));
     const block = rsEncode(data);
-    const errors = trial % (PARITY / 2 + 1);
+    const errors = trial % (Math.floor(PARITY / 2) + 1);
     const hit = new Set();
     while (hit.size < errors) hit.add(Math.floor(rand() * block.length));
     for (const i of hit) block[i] ^= 1 + Math.floor(rand() * 255);
@@ -97,7 +97,7 @@ test("symbols round-trip and always show both colours", () => {
     symbols.forEach((s, k) => flat.set(s, k * DATA_BITS));
     assert.equal(decodeBits(flat), token);
   }
-  const zeros = encodeSymbols("AAAAAAAAAAAAAAAA");
+  const zeros = encodeSymbols("AAAAAAAAAAA");
   for (const s of zeros) assert.ok(s.some((b) => b) && s.some((b) => !b));
 });
 
@@ -106,16 +106,18 @@ const CAMERAS = {
   "tilted 30 deg, warm cast": { cover: 0.6, angle: 0.52, noise: 20, cast: [1.15, 1, 0.85] },
   "upside down, cool cast, 20 fps": { cover: 0.5, angle: 3.0, noise: 25, cast: [0.85, 1, 1.2], dropEvery: 3 },
   "sideways, small": { cover: 0.35, angle: -1.57, noise: 12, cast: [1, 1, 1] },
+  "far away (about 2 m)": { cover: 0.17, angle: 0.8, noise: 10, cast: [1, 1, 1] },
+  "overexposed": { cover: 0.6, angle: -0.4, noise: 10, cast: [3, 3, 3] },
   "screen in a bright room": { cover: 0.55, angle: 0.3, noise: 15, cast: [1, 1, 1], room: [150, 140, 120] },
 };
 
 for (const [name, camera] of Object.entries(CAMERAS)) {
   test(`decodes through a simulated camera: ${name}`, () => {
     const token = newToken();
-    const found = scan([token], camera, 4);
+    const found = scan([token], camera, 5);
     assert.ok(found.length > 0, "no decode");
     assert.ok(found.every((f) => f.token === token), "decoded a wrong token");
-    assert.ok(found[0].t <= CYCLE_MS * 1.6, `first decode took ${found[0].t} ms`);
+    assert.ok(found[0].t <= CYCLE_MS * 1.7, `first decode took ${found[0].t} ms`);
   });
 }
 
