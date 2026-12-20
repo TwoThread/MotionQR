@@ -91,10 +91,18 @@ def iter_gray_frames(cap: cv2.VideoCapture, limit: int | None = None) -> Iterato
         count += 1
 
 
-def read_gray_frames(path: str | Path, limit: int | None = None) -> list[np.ndarray]:
-    """Read up to ``limit`` grayscale frames from a video file."""
+def read_gray_frames(
+    path: str | Path, limit: int | None = None, *, start: int = 0
+) -> list[np.ndarray]:
+    """Read up to ``limit`` grayscale frames beginning at zero-based ``start``."""
+    if start < 0:
+        raise ValueError("start must be non-negative")
     cap = open_capture(str(path))
     try:
+        # Skip sequentially for frame accuracy without storing the prefix.
+        for _ in range(start):
+            if not cap.grab():
+                return []
         return list(iter_gray_frames(cap, limit))
     finally:
         cap.release()

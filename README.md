@@ -72,7 +72,9 @@ python encode.py "hello" out/hello.mp4 --duration 10 --fps 60 --width 1080 --hei
 ```
 
 The output is H.264 MP4 (yuv420p), 720x720, 30 fps and 6 s by default. Every
-parameter is listed in `python encode.py --help`.
+parameter is listed in `python encode.py --help`. The encoder writes to a
+temporary file first, so a rejected payload or a write exception leaves an
+existing video intact.
 
 Payloads are encoded at error-correction level **H** and capped at QR
 **version 3** by default (`--max-version`). That keeps the modules large,
@@ -100,9 +102,11 @@ The decoder reads N consecutive frames (24 by default) and runs these steps:
    carry no data). Then decode again and let Reed–Solomon level H fix the
    rest. This step makes filmed screens readable.
 
-The reconstructed mask is always saved, by default to `<video>_mask.png`, so
-you can see what the decoder saw. The exit code is 0 when a code is decoded,
-1 when none is found, and 2 on a usage error.
+`--start` is a zero-based frame number. The decoder skips earlier frames
+without keeping them in memory. It saves the reconstructed mask to
+`<video>_mask.png` by default, even if it finds no code. The exit code is
+0 on success, 1 when no code is found, and 2 for invalid arguments or file
+errors, including a failed mask save.
 
 ### Decode from a webcam
 

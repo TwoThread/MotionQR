@@ -11,7 +11,6 @@ import argparse
 import sys
 
 from motion_qr.encoder import EncoderConfig, encode
-from motion_qr.qr import PayloadTooLargeError
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -57,7 +56,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     try:
         path = encode(args.payload, args.output, config)
-    except (PayloadTooLargeError, ValueError) as exc:
+    except (OSError, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
     print(f"wrote {path} ({config.n_frames} frames, {config.width}x{config.height} @ {config.fps:g} fps)")
