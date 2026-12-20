@@ -97,7 +97,8 @@ export class Reader {
   push(frame, now) {
     if (!frame) return null;
     const { group, phase, total, part } = frame;
-    if (group !== this.group || total !== this.total || frame.mesh !== this.mesh) this.parts.clear();
+    if (group !== this.group || total !== this.total || frame.mesh !== this.mesh || frame.drift !== this.drift) this.parts.clear();
+    this.drift = frame.drift;
     this.mesh = frame.mesh;
     this.group = group;
     this.total = total;

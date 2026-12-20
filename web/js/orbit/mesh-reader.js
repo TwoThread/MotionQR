@@ -1,17 +1,41 @@
 import { FIELD_RADIUS, FIELD_SIZE, SITES, parseMesh } from "./mesh-format.js";
 
+// Estimate the black level of each channel from the spaces between dots.
+// Only use the middle of the viewfinder, away from the display surround.
+function blackLevel(data, n) {
+  const hist = Array.from({ length: 3 }, () => new Uint32Array(256));
+  let count = 0;
+  for (let y = Math.floor(n * 0.3); y < n * 0.7; y += 3) {
+    for (let x = Math.floor(n * 0.3); x < n * 0.7; x += 3) {
+      const i = 4 * (y * n + x);
+      for (let c = 0; c < 3; c++) hist[c][data[i + c]]++;
+      count++;
+    }
+  }
+  return hist.map(bins => {
+    let sum = 0;
+    for (let i = 0; i < 60; i++) {
+      sum += bins[i];
+      if (sum >= count * 0.05) return i;
+    }
+    return 0;
+  });
+}
+
 // Integrate color over neighborhoods so the dark space between particles
 // and video chroma subsampling do not get interpreted as zero bits.
 function colorField(data, n) {
+  const black = Math.min(...blackLevel(data, n));
+
   const stride = n + 1;
-  const blue = new Int32Array(stride * stride), signal = new Int32Array(blue.length);
+  const blue = new Int32Array(stride * stride), signal = new Float64Array(blue.length);
   for (let y = 0; y < n; y++) {
     let b = 0, s = 0;
     for (let x = 0; x < n; x++) {
       const i = (y * n + x) * 4;
       const j = (y + 1) * stride + x + 1;
-      b += data[i + 2];
-      s += data[i] * 100 + data[i + 1] * 22;
+      b += Math.max(0, data[i + 2] - black);
+      s += Math.max(0, data[i] - black) * 100 + Math.max(0, data[i + 1] - black) * 22;
       blue[j] = b + blue[j - stride];
       signal[j] = s + signal[j - stride];
     }
@@ -27,24 +51,56 @@ function colorField(data, n) {
   };
 }
 
-// The data-carrying dots have a different color balance from the outer
-// folds. Estimate the projected disk from its centroid and second moments.
+// Match the high color cluster in the centre to the sender's palette.
+// Auto exposure and white balance change this ratio between cameras.
+function calibrated(at, n) {
+  const levels = [];
+  const radius = Math.round(n * 0.09);
+  for (let y = -radius; y <= radius; y += 6) for (let x = -radius; x <= radius; x += 6) {
+    const v = at(n / 2 + x, n / 2 + y, 5);
+    if (v > 5 && v < 116) levels.push(v);
+  }
+  if (levels.length < 45) return null;
+  levels.sort((a, b) => a - b);
+  const hi = levels[Math.floor(levels.length * 0.87)];
+  const lo = levels[Math.floor(levels.length * 0.13)];
+  if (hi < 30 || hi - lo < 10) return null;
+  const scale = 70 / hi;
+  return (x, y, r) => scale * at(x, y, r);
+}
+
+// Keep only the connected patch of blue particles near the viewfinder
+// centre. A page header or bezel can otherwise distort the ellipse fit.
 function locate(at, n, threshold) {
+  const step = 4, w = Math.floor(n / step), m = Math.floor(w / 2);
+  const seen = new Uint8Array(w * w);
+  const queue = new Int32Array(w * w);
   let count = 0, x = 0, y = 0, xx = 0, xy = 0, yy = 0;
-  for (let j = 4; j < n - 4; j += 3) for (let i = 4; i < n - 4; i += 3) {
-    const v = at(i, j, 6);
-    if (v < threshold || v > 82) continue;
-    count++;
+  let end = 0;
+  function add(index) {
+    if (seen[index]) return;
+    seen[index] = 1;
+    const i = index % w, j = Math.floor(index / w);
+    if (i < 2 || j < 2 || i >= w - 2 || j >= w - 2) return;
+    const v = at(i * step, j * step, 6);
+    if (v >= threshold && v <= 95) queue[end++] = index;
+  }
+  for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) add((m + j) * w + m + i);
+  while (count < end) {
+    const index = queue[count++];
+    const i = (index % w) * step, j = Math.floor(index / w) * step;
     x += i; y += j;
     xx += i * i; yy += j * j; xy += i * j;
+    add(index + 1); add(index - 1); add(index + w); add(index - w);
   }
-  if (count * 9 < n * n * 0.03) return null;
+  const area = count * step * step;
+  if (area < n * n * 0.025 || area > n * n * 0.5) return null;
   const cx = x / count, cy = y / count;
   const ry = 2 * Math.sqrt(yy / count - cy * cy);
   const skew = 4 * (xy / count - cx * cy) / ry;
   const rx = Math.sqrt(4 * (xx / count - cx * cx) - skew * skew);
   if (Math.abs(skew) > rx * 0.5 || !(rx > 0.60 * ry && rx < 1.6 * ry)
-      || count * 9 < 0.76 * Math.PI * rx * ry) return null;
+      || area < 0.73 * Math.PI * rx * ry) return null;
   return { cx, cy, rx, ry, skew };
 }
 
@@ -141,12 +197,14 @@ function readDisk(at, disk, native = false) {
 }
 
 export function readMesh(rgba, n) {
-  const at = colorField(rgba, n);
+  const raw = colorField(rgba, n);
   // Try the native square framing first for preview and video imports.
   const r = n * FIELD_RADIUS / FIELD_SIZE;
-  const native = readDisk(at, { cx: n / 2, cy: n / 2, rx: r, ry: r, skew: 0 }, true);
+  const native = readDisk(raw, { cx: n / 2, cy: n / 2, rx: r, ry: r, skew: 0 }, true);
   if (native) return native;
-  for (const threshold of [32, 37, 28]) {
+  const at = calibrated(raw, n);
+  if (!at) return null;
+  for (const threshold of [31, 35, 28]) {
     const disk = locate(at, n, threshold);
     if (!disk) continue;
     const frame = readDisk(at, disk)

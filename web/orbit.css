@@ -66,3 +66,9 @@ dialog label, dialog p { margin-top: 12px; }
   #tag { letter-spacing: .06em; }
   nav button { padding-inline: 8px; }
 }
+.artwork { position: relative; }
+#guide { position: absolute; inset: 10%; border: 1px dashed #b2fde0bb; border-radius: 12px; box-shadow: 0 0 0 100vmax #0004; pointer-events: none; }
+#rate { color: var(--mint); font-size: 13px; margin-bottom: 8px; }
+@media(max-width: 435px) {
+  #shape { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+}

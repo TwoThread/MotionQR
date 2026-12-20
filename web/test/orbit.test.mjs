@@ -1,3 +1,5 @@
+import { grayscale } from "../js/common.js";
+import { readDrift } from "../js/orbit/drift.js";
 import { meshPhases } from "../js/orbit/mesh-format.js";
 import { draw, DEFAULT } from "../js/orbit/art.js";
 import { readMesh } from "../js/orbit/mesh-reader.js";
@@ -139,4 +141,50 @@ test("reads the particle pixels alone, across speeds and folds, in eight phases"
 test("accepts earlier fixed-ring circular clips", () => {
   const fixed = "00001000010000000011101101111110001100000010010001010110100011101010000001001001000000010000011110011010010000101011101100011111";
   assert.deepEqual(render(Array.from(fixed, Number))?.part, [0x42, 0x01]);
+});
+
+test("Drift reads position changes in grayscale at 20–60 fps, never a still", () => {
+  const g = {
+    canvas: { width: size },
+    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
+    putImageData(image) { this.pixels = image.data; }
+  };
+  const frames = meshPhases(id);
+  for (const fps of [20, 24, 25, 30, 50, 60]) {
+    const reader = new Reader();
+    let previous = null, key = null;
+    for (let i = 0; i < fps; i++) {
+      draw(g, frames, { ...DEFAULT, shape: "Drift" }, 0.317 + i / fps);
+      const gray = grayscale(g.pixels);
+      if (!i) assert.equal(readDrift(gray, gray, size), null);
+      const phase = readDrift(previous, gray, size);
+      previous = gray;
+      key = reader.push(phase, i * 1000 / fps);
+      if (key) break;
+    }
+    assert.equal(key, id, fps + " fps");
+  }
+});
+
+test("Mesh stays readable when a dark page surrounds the display in a phone frame", () => {
+  const side = 352;
+  const g = {
+    canvas: { width: side },
+    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
+    putImageData(image) { this.pixels = image.data; }
+  };
+  const reader = new Reader(), screen = new Uint8ClampedArray(size * size * 4);
+  for (let p = 0; p < screen.length; p += 4) screen.set([20, 25, 42, 255], p);
+  for (let i = 0; i < 8; i++) {
+    draw(g, meshPhases(id), DEFAULT, 0.05 + i / 10);
+    for (let y = 0; y < side; y++) for (let x = 0; x < side; x++) {
+      const q = 4 * (y * side + x);
+      const p = 4 * ((y + 58) * size + x + 71);
+      screen[p] = 8 + 0.9 * g.pixels[q];
+      screen[p + 1] = 8 + g.pixels[q + 1];
+      screen[p + 2] = 8 + g.pixels[q + 2];
+    }
+    const result = reader.push(readMesh(screen, size), i * PHASE_MS);
+    assert.equal(result, i === 7 ? id : null);
+  }
 });

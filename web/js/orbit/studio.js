@@ -1,14 +1,15 @@
 import { meshPhases } from "./mesh-format.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
-import { newId, phases, Reader } from "./format.js";
-import { readPhase } from "./reader.js";
+import { newId, phases } from "./format.js";
+import { OpticalReader } from "./optical.js";
 import { seal, unseal } from "./vault.js";
-import { framePixels, grayscale } from "../common.js";
-import { readMesh } from "./mesh-reader.js";
+import { framePixels } from "../common.js";
+
 
 const $ = id => document.getElementById(id);
 const art = $("art"), g = art.getContext("2d");
 const video = $("video"), scratch = document.createElement("canvas");
+const isParticle = shape => shape === "Mesh" || shape === "Drift";
 const KEY = "motionqr.orbit.v1.";
 let design = { ...DEFAULT }, id = newId(), frames = phases(id), particles = meshPhases(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -29,7 +30,7 @@ function library() {
       const code = name.slice(KEY.length);
       if (!/^[a-f0-9]{32}$/.test(code)) continue;
       const item = read(code);
-      menu.add(new Option((item.design.shape === "Mesh" ? "Mesh" : item.design.initials || "Orbit") + " · " + code.slice(0, 8), code));
+      menu.add(new Option((isParticle(item.design.shape) ? item.design.shape : item.design.initials || "Orbit") + " · " + code.slice(0, 8), code));
     }
     const current = read(id);
     menu.value = current ? id : "";
@@ -42,13 +43,14 @@ function library() {
 }
 
 function repaint() {
-  draw(g, design.shape === "Mesh" ? particles : frames, design, seconds, motionTime);
+  draw(g, isParticle(design.shape) ? particles : frames, design, seconds, motionTime);
 }
 
 function sync() {
-  const mesh = design.shape === "Mesh";
-  $("custom").hidden = mesh;
-  $("description").textContent = mesh
+  $("custom").hidden = isParticle(design.shape);
+  $("description").textContent = design.shape === "Drift"
+    ? "Experimental · The scanner follows dot movement in grayscale. Use 20 fps or faster and keep the phone level."
+    : design.shape === "Mesh"
     ? "The moving dots carry eight patterns in 0.8 seconds. Keep the colors intact when sharing."
     : "Four moving rings carry eight patterns in 0.8 seconds.";
   for (const key of ["initials", "ink", "accent", "speed"]) $(key).value = design[key];
@@ -167,7 +169,10 @@ $("store").onclick = () => {
 
 // Use the same optical reader for the preview, camera and exported videos.
 function stop() {
+  if (session?.callback != null) video.cancelVideoFrameCallback?.(session.callback);
   session = null;
+  $("guide").hidden = true;
+  $("rate").textContent = "";
   video.srcObject?.getTracks().forEach(track => track.stop());
   video.srcObject = null;
   video.pause();
@@ -188,19 +193,34 @@ function sample(now) {
   if (source === video && (!video.videoWidth || video.readyState < 2)) return;
   session.start ??= performance.now();
   const pixels = framePixels(source, scratch, 480);
-  const mesh = session.preview && design.shape === "Mesh";
-  const phase = mesh ? readMesh(pixels, 480)
-    : readMesh(pixels, 480) ?? readPhase(grayscale(pixels), 480);
-  if (!phase) return;
-  const key = session.reader.push(phase, now);
+  const result = session.optics.push(pixels, 480, now, {
+    preview: session.preview ? design.shape : undefined, camera: session.camera
+  });
+  if (session.camera) {
+    if (session.fpsAt == null) session.fpsAt = now;
+    else session.samples++;
+    if (now - session.fpsAt >= 1000) {
+      const fps = Math.round(1000 * session.samples / (now - session.fpsAt));
+      $("rate").textContent = fps + " fps" + (fps < 20 ? " · Drift needs 20+ fps. Try brighter lighting." : "");
+      session.samples = 0;
+      session.fpsAt = now;
+    }
+    if (!result && now - session.start > 1600 && now - session.optics.detected > 1400 && !session.hint) {
+      session.hint = true;
+      session.count = 0;
+      say("Hold the phone straight and line up the black square with the guide. Avoid glare.");
+    }
+  }
+  if (!result) return;
+  const { key, count, total, kind } = result;
   if (!key) {
-    const count = session.reader.parts.size;
-    if (count !== session.count) say("Reading pattern " + count + " of " + phase.total + "…");
+    session.hint = false;
+    if (count !== session.count) say(kind + " · " + count + " of " + total + " patterns. Hold steady…");
     session.count = count;
     return;
   }
   const elapsed = ((performance.now() - session.start) / 1000).toFixed(2);
-  const timing = phase.total + "/" + phase.total + " in " + elapsed + " s";
+  const timing = kind + " · " + total + "/" + total + " in " + elapsed + " s";
   stop();
   say("Scan complete · " + timing);
   try {
@@ -230,7 +250,7 @@ $("test").onclick = () => {
   if (session) { stop(); say(""); return; }
   paused = false;
   sync();
-  session = { reader: new Reader(), preview: true, start: performance.now() };
+  session = { optics: new OpticalReader(), preview: true, start: performance.now() };
   $("test").textContent = "Stop scan";
   $("pause").disabled = true;
   say("Reading the animation…");
@@ -238,20 +258,30 @@ $("test").onclick = () => {
 
 async function start(file) {
   stop();
-  const active = { reader: new Reader() };
+  const active = { optics: new OpticalReader(), camera: !file, samples: 0 };
   session = active;
   $("camera").textContent = "Stop";
   say("Looking for an Orbit code…");
   try {
     if (file) video.src = URL.createObjectURL(file);
     else {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: "environment" } } });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: false, video: {
+        facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 }
+      } });
       if (session !== active) return stream.getTracks().forEach(track => track.stop());
       video.srcObject = stream;
     }
     art.hidden = true;
     video.hidden = false;
+    $("guide").hidden = !active.camera;
     await video.play();
+    if (session !== active || !video.requestVideoFrameCallback) return;
+    const onFrame = now => {
+      if (session !== active) return;
+      sample(now);
+      if (session === active) active.callback = video.requestVideoFrameCallback(onFrame);
+    };
+    active.callback = video.requestVideoFrameCallback(onFrame);
   } catch {
     if (session !== active) return;
     stop();
@@ -326,7 +356,10 @@ function animate(now) {
     }
     last = now;
   }
-  if (session && now - sampledAt >= 1000 / 32) {
+  const previewDue = session?.preview && now - sampledAt >= 1000 / 32;
+  const videoDue = session && !session.preview && !video.requestVideoFrameCallback && video.currentTime !== session.mediaTime;
+  if (previewDue || videoDue) {
+    if (videoDue) session.mediaTime = video.currentTime;
     sampledAt = now;
     if (session.preview && now - session.start > 6000) {
       stop();
@@ -337,4 +370,5 @@ function animate(now) {
 }
 library();
 sync();
+if (window.location?.hash === "#scan") mode(true);
 requestAnimationFrame(animate);

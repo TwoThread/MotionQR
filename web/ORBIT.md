@@ -8,19 +8,21 @@ With Node.js 20 or newer, open a terminal in the extracted web folder and run `P
 
 ## Design and scan
 
-1. Choose Mesh for a flowing particle code. Its cyan and violet colors carry data. Set the motion style and speed. Capsule, Dot and Diamond offer initials and custom colors. Choose **Test scan** to check the moving preview.
+1. Choose Mesh for a flowing particle code. Its cyan and violet colors carry data. For motion-only scanning choose **Drift**. Set the motion style and speed. Capsule, Dot and Diamond offer initials and custom colors. Choose **Test scan** to check the moving preview.
 2. Select **Save design** to keep it in this browser. Select it again after editing. Use **New code** for a fresh ID. To reopen an existing design, choose its initials and ID from the saved codes menu.
 3. Optionally choose **Add private note** and use a unique passphrase. Adding a note also saves the current design.
 4. Choose **Export video** and keep the tab visible for six seconds. The video contains the artwork and identifier. The note stays in this browser.
-5. Choose **Scan → Open video** to read a clip. For camera scanning, play it on a second screen, choose **Start camera** and keep the entire animation in view. Hold steady for about a second after the camera focuses. If a note matches, enter the passphrase. Choose **Lock** when finished.
+5. Choose **Scan → Open video** to read a clip. For camera scanning, play it on a second screen, choose **Start camera** and align the black square with the guide. Keep the phone level and parallel to the screen. Hold steady for about a second after the camera focuses. If a note matches, enter the passphrase. Choose **Lock** when finished.
 
 ## How it works
 
 Mesh draws a single animated surface of particles. Their colors encode the ID directly. The scanner measures color across the folds, estimates the position and orientation of the pattern and checks the recovered data. Mesh uses a fixed palette. Avoid filters, grayscale conversion, heavy compression and glare. Use the original exported video for best results.
 
+Drift is experimental. Each group of particles travels horizontally to encode its bit. The scanner compares grayscale frames and estimates camera movement. It needs at least 20 distinct frames per second for reliable acquisition in controlled tests. A still frame cannot provide displacement. A skipped pattern or excessive movement can require additional cycles. Existing Mesh recordings still need their colors. To use an existing ID with Drift, open it in the designer, choose Drift, and export a new clip.
+
 Capsule, Dot and Diamond use four independently moving rings. Their patterns change together. Each ring carries part of the ID and indicates its own rotation. The reader uses the two continuous rims to estimate perspective.
 
-Each of the eight patterns holds 16 bits of the 128-bit ID. Each pattern lasts 100 ms, so the sequence repeats every 0.8 seconds, independent of the animation speed slider. The reader samples up to about 30 times a second. It can start anywhere in the loop and fill gaps on the next pass. It discards samples older than four seconds and ignores duplicates. Low light, glare, motion and camera focus can increase scan time.
+Each of the eight patterns holds 16 bits of the 128-bit ID. Each pattern lasts 100 ms, so the sequence repeats every 0.8 seconds, independent of the animation speed slider. The camera requests 30 fps and the reader uses each available video frame. It can start anywhere in the loop and fill gaps on the next pass. It discards samples older than four seconds and ignores duplicates. Low light, glare, motion and camera focus can increase scan time.
 
 Earlier two-pattern videos with corner targets and fixed-ring circular clips still work in this reader. Use the updated reader for new circular exports. The scanner processes frames locally and makes no token API requests.
 

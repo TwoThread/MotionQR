@@ -4,7 +4,7 @@ import { CELLS, LANE_RADII, RIM, INNER, RIM_WIDTH, PHASE_MS, COUNT } from "./for
 export const DEFAULT = {
   ink: "#00eaff", accent: "#8733ff", shape: "Mesh", motion: "Orbit", initials: "BD", speed: 1
 };
-export const SHAPES = ["Mesh", "Capsule", "Dot", "Diamond"];
+export const SHAPES = ["Mesh", "Drift", "Capsule", "Dot", "Diamond"];
 export const MOTIONS = ["Orbit", "Bloom", "Wave"];
 
 const TAU = 2 * Math.PI;
@@ -92,8 +92,8 @@ export function draw(g, frames, design, seconds, t = seconds * design.speed) {
   const blend = Math.min(1, (tick % 1) / (shape === "Mesh" ? 0.18 : 0.38));
   const fade = blend * blend * (3 - 2 * blend);
   const previous = frames[(phase + COUNT - 1) % COUNT];
-  if (shape === "Mesh") {
-    drawMesh(g, design, t, previous, frames[phase], fade);
+  if (shape === "Mesh" || shape === "Drift") {
+    drawMesh(g, design, t, previous, frames[phase], fade, tick % 1);
     return;
   }
   const scale = g.canvas.width / 800;

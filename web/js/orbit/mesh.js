@@ -12,7 +12,11 @@ const rows = Array.from({ length: 113 }, (_, i) => {
 // Draw additive, subpixel particles into a single reusable buffer. This
 // avoids tens of thousands of canvas state changes for every frame.
 const buffers = new WeakMap();
-export function drawMesh(g, design, t, previous, current, fade) {
+export function drawMesh(g, design, time, previous, current, fade, phaseTime) {
+  const drift = design.shape === "Drift";
+  // Separate surface motion from the optical clock. Keep the particles
+  // together during a phase while the light travels over the folds.
+  const t = drift ? time * 0.045 : time;
   const n = g.canvas.width;
   const scale = n / FIELD_SIZE;
   let buffer = buffers.get(g);
@@ -40,14 +44,18 @@ export function drawMesh(g, design, t, previous, current, fade) {
       const x = radius * sin(a), z = radius * cos(a);
       const up = y * ct - z * st, depth = y * st + z * ct;
       const zoom = r / (1 - 0.00047 * depth * r);
-      const px = (x * cr - up * sr) * zoom, py = (up * cr + x * sr) * zoom;
+      let px = (x * cr - up * sr) * zoom;
+      const py = (up * cr + x * sr) * zoom;
       const radial = Math.sqrt(px * px + py * py);
-      const light = 0.5 + 0.5 * sin(2 * u + 6 * v + 1.6 * wave - 1.65 * t);
+      const light = 0.5 + 0.5 * sin(2 * u + 6 * v + 1.6 * wave - 1.65 * time);
       const strength = (0.23 + 0.77 * light ** 2) * (0.6 + 0.4 * depth);
-      // The dots carry the signal. Each projected dot carries the current
-      // bit in its red/blue balance. There is no grid, text or second pass.
-      let tone = 0.085;
-      if (radial < FIELD_RADIUS) {
+      // Drift changes position only. Mesh encodes the signal in the
+      // red/blue balance instead. Neither draws a separate overlay.
+      let tone = drift ? 0.35 : 0.085;
+      if (drift && radial < FIELD_RADIUS) {
+        const index = siteIndex(px / FIELD_RADIUS, py / FIELD_RADIUS);
+        px += (current[index] ? 1 : -1) * (phaseTime - 0.5) * 8;
+      } else if (!drift && radial < FIELD_RADIUS) {
         const index = siteIndex(px / FIELD_RADIUS, py / FIELD_RADIUS);
         const value = previous[index] * (1 - fade) + current[index] * fade;
         tone = 0.34 + 0.39 * value;
