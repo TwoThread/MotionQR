@@ -62,10 +62,10 @@ export function analyze(rgba, n) {
   // lit room, lamps or windows, which form other islands and are ignored.
   const label = new Int32Array(px).fill(-1);
   const queue = new Int32Array(px);
-  let bestLabel = -1, bestSize = 0;
+  let bestLabel = -1, bestSize = 0, closeSize = 0;
   for (let i = 0, id = 0; i < px; i++) {
     if (label[i] >= 0 || blurred[i] < edgeCut) continue;
-    let end = 1, sx = 0, sy = 0, edge = false;
+    let end = 1, sx = 0, sy = 0, edge = false, middle = 0;
     queue[0] = i;
     label[i] = id;
     for (let j = 0; j < end; j++) {
@@ -74,18 +74,24 @@ export function analyze(rgba, n) {
       sx += x;
       sy += y;
       if (x <= 1 || y <= 1 || x >= n - 2 || y >= n - 2) edge = true;
+      if (Math.hypot(x - n / 2, y - n / 2) < n * 0.1) middle++;
       if (x > 0 && label[p - 1] < 0 && blurred[p - 1] >= edgeCut) (label[p - 1] = id), (queue[end++] = p - 1);
       if (x < n - 1 && label[p + 1] < 0 && blurred[p + 1] >= edgeCut) (label[p + 1] = id), (queue[end++] = p + 1);
       if (y > 0 && label[p - n] < 0 && blurred[p - n] >= edgeCut) (label[p - n] = id), (queue[end++] = p - n);
       if (y < n - 1 && label[p + n] < 0 && blurred[p + n] >= edgeCut) (label[p + n] = id), (queue[end++] = p + n);
     }
     const mx = sx / end / n - 0.5, my = sy / end / n - 0.5;
+    // Covers the middle of the view and runs off its edge (a lit room around
+    // the screen runs off the edge too, but leaves the middle dark).
+    if (edge && middle > Math.PI * (n * 0.1) ** 2 * 0.5) closeSize = Math.max(closeSize, end);
     if (!edge && end > bestSize && Math.hypot(mx, my) < 0.35) {
       bestSize = end;
       bestLabel = id;
     }
     id++;
   }
+  // A big island in the middle that runs off the view: the phone is too close.
+  if (closeSize > Math.max(bestSize, px * 0.15)) return { stable: false, reason: "close" };
   if (bestLabel < 0) return null;
   const xs = new Float32Array(px);
   const ys = new Float32Array(px);

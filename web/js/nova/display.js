@@ -1,6 +1,7 @@
 // Nova display: draws the animated code and swaps in a fresh single-use
 // token after every successful scan (or when it expires).
 
+import qrcode from "../../vendor/qrcode.mjs";
 import { NovaBlob } from "./blob.js";
 
 const POLL_MS = 800;
@@ -80,6 +81,22 @@ window.novaPreview = (token, t) => {
   blob.frame(t);
   blob.draw(ctx, glow);
 };
+
+function drawPhoneQr() {
+  const qr = qrcode(0, "M");
+  qr.addData(`${location.origin}/nova-scan`);
+  qr.make();
+  const n = qr.getModuleCount();
+  const c = $("phoneQr");
+  const g = c.getContext("2d");
+  const cell = Math.floor(c.width / (n + 4));
+  const off = Math.floor((c.width - cell * n) / 2);
+  g.fillStyle = "#fff";
+  g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = "#000";
+  for (let r = 0; r < n; r++) for (let k = 0; k < n; k++) if (qr.isDark(r, k)) g.fillRect(off + k * cell, off + r * cell, cell, cell);
+}
+drawPhoneQr();
 
 if (!new URLSearchParams(location.search).has("offline")) {
   newToken();
