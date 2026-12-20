@@ -12,9 +12,19 @@ import crypto from "node:crypto";
 export const TOKEN_PREFIX = "MQ:";
 export const TTL_SECONDS = 60;
 
-const SECRET = process.env.TOKEN_SECRET
-  ? Buffer.from(process.env.TOKEN_SECRET)
-  : crypto.randomBytes(32); // per-instance fallback: never a guessable constant
+// Signing key: TOKEN_SECRET if set. Otherwise derive one from the IDs Vercel
+// exposes at runtime, so every instance of one deployment agrees without any
+// setup (the IDs are not shown to visitors). Outside Vercel, a random key per
+// process. Never a constant written in the code.
+function signingKey() {
+  if (process.env.TOKEN_SECRET) return Buffer.from(process.env.TOKEN_SECRET);
+  const { VERCEL_PROJECT_ID, VERCEL_DEPLOYMENT_ID } = process.env;
+  if (VERCEL_PROJECT_ID && VERCEL_DEPLOYMENT_ID) {
+    return crypto.createHash("sha256").update(`motion-qr|${VERCEL_PROJECT_ID}|${VERCEL_DEPLOYMENT_ID}`).digest();
+  }
+  return crypto.randomBytes(32);
+}
+const SECRET = signingKey();
 
 const REDIS_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;

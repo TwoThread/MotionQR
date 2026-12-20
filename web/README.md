@@ -22,8 +22,9 @@ characters, so any serverless instance can verify it without shared state.
 `MQ:` + token is 19 bytes and fits QR version 3 at error correction H.
 Redeemed tokens are recorded in Upstash Redis when `KV_REST_API_URL` /
 `KV_REST_API_TOKEN` (or the `UPSTASH_REDIS_REST_*` pair) are set, otherwise
-in memory, which is fine for a demo on a single warm instance. Set
-`TOKEN_SECRET` so all instances share the signing key.
+in memory, which is fine for a demo on a single warm instance. The
+signing key is `TOKEN_SECRET` when set, otherwise derived from Vercel's
+project and deployment IDs so all instances of a deployment agree.
 
 ## Develop
 
