@@ -1,0 +1,7 @@
+numpy>=1.24
+opencv-python>=4.8
+qrcode[pil]>=7.4
+imageio-ffmpeg>=0.4.9
+# Optional fallback decoder; needs the system zbar library (e.g. `apt install libzbar0`).
+pyzbar>=0.1.9
+pytest>=7.4
