@@ -20,7 +20,7 @@ button:hover { border-color: var(--accent); }
 .flash.info { background: rgba(63, 210, 255, 0.1); color: var(--accent); }
 .scanner { position: relative; width: 100%; aspect-ratio: 1; background: #000; border-radius: 14px; overflow: hidden; }
 .scanner video { object-fit: cover; }
-.scanner .ring { position: absolute; inset: 7%; border: 2px dashed rgba(63, 210, 255, 0.6); border-radius: 50%; pointer-events: none; }
+.scanner .ring { position: absolute; inset: 2%; border: 2px dashed rgba(63, 210, 255, 0.6); border-radius: 50%; pointer-events: none; }
 .meter { height: 6px; border-radius: 3px; background: #161b24; overflow: hidden; }
 .meter i { display: block; height: 100%; width: 0; background: linear-gradient(90deg, var(--accent), var(--violet)); transition: width 0.15s; }
 .hidden { display: none !important; }

@@ -1,32 +1,31 @@
 // Nova: an animated dot-sphere code. This module holds the frame layout and
 // the bit coding, and has no DOM or canvas dependencies.
 //
-// The sphere is divided, in screen space around its centre, into 12 angular
+// The sphere is divided, in screen space around its centre, into 14 angular
 // sectors and 2 rings (inner and outer, split at a fixed fraction of the
-// outline radius in that direction). Each of the 24 cells shows cyan (bit 0)
+// outline radius in that direction). Each of the 28 cells shows cyan (bit 0)
 // or violet (bit 1). The pattern turns freely, so one sector, the marker, is
-// white and tells the reader where sector 0 is. Few, large cells keep the
-// code readable from a distance.
+// white and tells the reader where sector 0 is.
 //
 //   sector 0        marker (white)
-//   sectors 1-2     symbol index: 3 bits + 1 parity bit (one per cell)
-//   sectors 3-11    18 data bits (9 sectors x 2 rings)
+//   sector 1        symbol index, 2 bits (inner ring = high bit)
+//   sectors 2-13    24 data bits (12 sectors x 2 rings)
 //
-// An 8-byte short token plus 5 Reed-Solomon parity bytes (fixes 2 bad bytes)
-// is 104 bits, padded to 108 and sent as 6 symbols that loop. Colours glide
-// from one symbol to the next over most of each symbol, so the sphere never
-// flickers. The bits are XORed with a fixed pseudo-random sequence so every
-// symbol shows both colours.
+// A 6-byte Nova token plus 6 Reed-Solomon parity bytes (fixes 3 bad bytes)
+// is 96 bits, sent as 4 symbols that loop, so one pass takes 1.8 s. Colours
+// glide from one symbol to the next, so the sphere never flickers. The bits
+// are XORed with a fixed pseudo-random sequence so every symbol shows both
+// colours.
 
-export const SECTORS = 12;
+export const SECTORS = 14;
 export const RINGS = 2;
 export const RING_SPLIT = 0.6; // inner ring is r < 0.6 x outline radius
-export const INDEX_CELLS = 4; // sectors 1-2, both rings
-export const DATA_FIRST = 3;
-export const DATA_BITS = (SECTORS - DATA_FIRST) * RINGS; // 18 per symbol
-export const TOKEN_BYTES = 8;
-export const PARITY = 5;
-export const SYMBOLS = Math.ceil(((TOKEN_BYTES + PARITY) * 8) / DATA_BITS); // 6
+export const INDEX_CELLS = 2; // sector 1, both rings
+export const DATA_FIRST = 2;
+export const DATA_BITS = (SECTORS - DATA_FIRST) * RINGS; // 24 per symbol
+export const TOKEN_BYTES = 6;
+export const PARITY = 6;
+export const SYMBOLS = Math.ceil(((TOKEN_BYTES + PARITY) * 8) / DATA_BITS); // 4
 export const SYMBOL_MS = 450;
 export const FADE = 0.45; // share of each symbol spent gliding from the last one
 export const CYCLE_MS = SYMBOLS * SYMBOL_MS;
@@ -202,10 +201,9 @@ export function decodeBits(flat) {
   return data ? bytesToToken(data) : null;
 }
 
-/** The 4 index cells for a symbol: 3 bits, MSB first, then their parity. */
+/** The index cells for a symbol: its 2 bits, high bit first. */
 export function indexBits(symbolIndex) {
-  const b = [(symbolIndex >> 2) & 1, (symbolIndex >> 1) & 1, symbolIndex & 1];
-  return [...b, b[0] ^ b[1] ^ b[2]];
+  return [(symbolIndex >> 1) & 1, symbolIndex & 1];
 }
 
 /** What a cell shows for a symbol: "marker", or a bit 0/1. */

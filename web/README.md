@@ -21,18 +21,21 @@ Open `/orbit` to design an animated personal code and scan it with the Orbit rea
 
 ## Nova code
 
-`/nova` shows the single-use token as a deforming sphere of neon dots, and
-`/nova-scan` reads it with the phone camera. The data is in the dot colours,
-painted in screen space around the sphere's centre: 16 angular sectors by 2
-rings, cyan for 0 and violet for 1, with one white sector that marks where
-sector 0 is (so the phone can be held at any angle). Sectors 1-3 carry the
-symbol index and sectors 4-15 carry 24 data bits. The 12-byte token plus 6
-Reed-Solomon bytes (corrects 3 bad bytes) loops as 6 symbols of 0.4 s, so
-one pass takes 2.4 s. The pattern turns slowly and its edges are blended, so
-it reads as lighting rather than slices. The reader finds the sphere as the
-largest bright island inside the view, measures its outline the same way
-the renderer does (`js/nova/shape.js`), averages each symbol over the frames
-it is shown, and redeems `MQ:` + token through the same API.
+`/nova` shows the single-use token as a slowly deforming sphere of neon dots,
+and `/nova-scan` reads it with the phone camera (or from a clip filmed with
+the phone). The data is in the dot colours, painted in screen space around
+the sphere's centre: 14 angular sectors by 2 rings, cyan for 0 and violet
+for 1, with one white sector that marks where sector 0 is, so the phone can
+be held at any angle. Sector 1 carries the symbol index and sectors 2-13
+carry 24 data bits. Nova uses a 6-byte token (`/api/token?format=nova`:
+16-bit expiry, 1 random byte, 24-bit HMAC over the full expiry) plus 6
+Reed-Solomon bytes (fixes 3 bad bytes), sent as 4 symbols of 0.45 s whose
+colours glide into each other, so one pass is 1.8 s. The colours avoid the
+channel that would make them turn white when a camera overexposes. The
+reader finds the sphere as the largest bright island that does not touch
+the edge of the view, measures its outline the same way the renderer does
+(`js/nova/shape.js`), averages each symbol over the frames it is shown, and
+redeems `MQ:` + token through the same API.
 
 ## Motion styles
 

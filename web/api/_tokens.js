@@ -66,6 +66,45 @@ export function issueShortToken(now = Date.now()) {
   return { token, payload: TOKEN_PREFIX + token, expiresAt: expires * 1000 };
 }
 
+// Nova tokens: 6 bytes = 16-bit expiry + 1 random byte + 3-byte HMAC over the
+// full expiry, in 8 base64url characters. Fewer bits let the animated code
+// finish a pass faster. A 24-bit MAC on a 60-second, single-use token is
+// plenty for this demo.
+function novaMac(expires, rand) {
+  const body = Buffer.alloc(6);
+  body.write("N", 0);
+  body.writeUInt32BE(expires, 1);
+  body[5] = rand;
+  return mac(body).subarray(0, 3);
+}
+
+export function issueNovaToken(now = Date.now()) {
+  const expires = Math.floor(now / 1000) + TTL_SECONDS;
+  const raw = Buffer.alloc(6);
+  raw.writeUInt16BE(expires & 0xffff, 0);
+  raw[2] = crypto.randomBytes(1)[0];
+  novaMac(expires, raw[2]).copy(raw, 3);
+  const token = raw.toString("base64url");
+  return { token, payload: TOKEN_PREFIX + token, expiresAt: expires * 1000 };
+}
+
+function fullExpiry(low16, now) {
+  const nowS = Math.floor(now / 1000);
+  let expires = (nowS & ~0xffff) | low16;
+  if (expires - nowS > 0x8000) expires -= 0x10000;
+  else if (nowS - expires > 0x8000) expires += 0x10000;
+  return expires >>> 0;
+}
+
+function verifyNova(token, now) {
+  const raw = Buffer.from(token, "base64url");
+  if (raw.length !== 6) return "unknown";
+  const expires = fullExpiry(raw.readUInt16BE(0), now);
+  if (!crypto.timingSafeEqual(raw.subarray(3), novaMac(expires, raw[2]))) return "unknown";
+  if (expires * 1000 <= now) return "expired";
+  return "ok";
+}
+
 function verifyShort(token, now) {
   const raw = Buffer.from(token, "base64url");
   if (raw.length !== 8) return "unknown";
@@ -80,6 +119,7 @@ function verifyShort(token, now) {
 
 /** Check signature and expiry. Returns "ok", "expired" or "unknown". */
 export function verifyToken(token, now = Date.now()) {
+  if (typeof token === "string" && /^[A-Za-z0-9_-]{8}$/.test(token)) return verifyNova(token, now);
   if (typeof token === "string" && /^[A-Za-z0-9_-]{11}$/.test(token)) return verifyShort(token, now);
   if (typeof token !== "string" || !/^[A-Za-z0-9_-]{16}$/.test(token)) return "unknown";
   const raw = Buffer.from(token, "base64url");
