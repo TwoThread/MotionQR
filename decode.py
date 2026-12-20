@@ -16,6 +16,7 @@ import cv2
 
 from motion_qr.decoder import DecoderConfig, decode_frames
 from motion_qr.flow import FlowParams
+from motion_qr.live import LiveConfig, decode_live
 from motion_qr.video_io import read_gray_frames
 
 
@@ -35,6 +36,12 @@ def build_parser() -> argparse.ArgumentParser:
                    help="Farneback window size")
     p.add_argument("--levels", type=int, default=defaults.flow.levels,
                    help="Farneback pyramid levels (raise for fast motion)")
+    p.add_argument("--live", action="store_true",
+                   help="treat the source as a live stream (implied for webcam indices)")
+    p.add_argument("--no-window", action="store_true",
+                   help="live mode: do not open a preview window")
+    p.add_argument("--timeout", type=float, default=None,
+                   help="live mode: give up after this many seconds")
     return p
 
 
@@ -55,6 +62,18 @@ def decode_file(path: str, config: DecoderConfig, start: int, mask_out: Path) ->
     return 0
 
 
+def decode_stream(source: str, config: DecoderConfig, show: bool, timeout: float | None) -> int:
+    """Decode from a webcam or live stream until a code is found."""
+    if show:
+        print("press q or Esc in the preview window to quit", file=sys.stderr)
+    payload = decode_live(source, config, LiveConfig(show=show, timeout=timeout))
+    if payload is None:
+        print("no QR code decoded", file=sys.stderr)
+        return 1
+    print(payload)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     """Entry point. Returns a process exit code (0 = decoded)."""
     args = build_parser().parse_args(argv)
@@ -65,6 +84,17 @@ def main(argv: list[str] | None = None) -> int:
         n_frames=args.frames,
         flow=FlowParams(winsize=args.winsize, levels=args.levels),
     )
+    if args.live or args.source.isdigit():
+        try:
+            return decode_stream(args.source, config, show=not args.no_window, timeout=args.timeout)
+        except OSError as exc:
+            print(f"error: {exc}", file=sys.stderr)
+            return 2
+        except cv2.error as exc:
+            print(f"error: preview window unavailable ({exc.msg.strip()}); "
+                  "install opencv-python (not -headless) or pass --no-window", file=sys.stderr)
+            return 2
+
     source = Path(args.source)
     mask_out = Path(args.mask_out) if args.mask_out else source.with_name(f"{source.stem}_mask.png")
     try:
