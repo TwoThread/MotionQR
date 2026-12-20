@@ -170,11 +170,19 @@ function frame(now) {
       field.step();
       debt -= 1;
       stepped = true;
+      if (self) {
+        // The self-test sees every step, like a camera synced to the screen.
+        // Sampling once per animation frame would skip steps whenever the
+        // browser throttles the tab, and large jumps exceed the matcher's
+        // search range.
+        field.render(image.data);
+        ctx.putImageData(image, 0, 0);
+        selfStep();
+      }
     }
-    if (stepped) {
+    if (stepped && !self) {
       field.render(image.data);
       ctx.putImageData(image, 0, 0);
-      if (self) selfStep();
     }
   } else {
     debt = 0;
