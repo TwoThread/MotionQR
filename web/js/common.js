@@ -2,9 +2,9 @@
 
 /**
  * Grab the centre square of `source` (video or canvas), scaled to n x n, as
- * grayscale bytes. `crop` is the fraction of the shorter side to keep.
+ * RGBA bytes. `crop` is the fraction of the shorter side to keep.
  */
-export function framesToGray(source, scratch, n, crop = 1) {
+export function framePixels(source, scratch, n, crop = 1) {
   const w = source.videoWidth || source.width;
   const h = source.videoHeight || source.height;
   const side = Math.min(w, h) * crop;
@@ -14,9 +14,16 @@ export function framesToGray(source, scratch, n, crop = 1) {
   }
   const g = scratch.getContext("2d", { willReadFrequently: true });
   g.drawImage(source, (w - side) / 2, (h - side) / 2, side, side, 0, 0, n, n);
-  const data = g.getImageData(0, 0, n, n).data;
-  const gray = new Uint8Array(n * n);
-  for (let i = 0; i < n * n; i++) {
+  return g.getImageData(0, 0, n, n).data;
+}
+
+export function framesToGray(source, scratch, n, crop = 1) {
+  return grayscale(framePixels(source, scratch, n, crop));
+}
+
+export function grayscale(data) {
+  const gray = new Uint8Array(data.length / 4);
+  for (let i = 0; i < gray.length; i++) {
     const o = i * 4;
     gray[i] = (data[o] * 77 + data[o + 1] * 150 + data[o + 2] * 29) >> 8;
   }

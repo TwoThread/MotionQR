@@ -8,15 +8,21 @@ With Node.js 20 or newer, open a terminal in the extracted web folder and run `P
 
 ## Design and scan
 
-1. Set your initials, two colors, shape, movement and speed. Choose **Test scan** to check the moving preview.
+1. Choose Mesh for a flowing particle code. Its cyan and violet colors carry data. Set the motion style and speed. Capsule, Dot and Diamond offer initials and custom colors. Choose **Test scan** to check the moving preview.
 2. Select **Save design** to keep it in this browser. Select it again after editing. Use **New code** for a fresh ID. To reopen an existing design, choose its initials and ID from the saved codes menu.
 3. Optionally choose **Add private note** and use a unique passphrase. Adding a note also saves the current design.
 4. Choose **Export video** and keep the tab visible for six seconds. The video contains the artwork and identifier. The note stays in this browser.
-5. Choose **Scan → Open video** to read a clip. For camera scanning, play it on a second screen, choose **Start camera** and center all four targets in the frame for two seconds. If a note matches, enter the passphrase. Choose **Lock** when finished.
+5. Choose **Scan → Open video** to read a clip. For camera scanning, play it on a second screen, choose **Start camera** and keep the entire animation in view. Hold steady for about a second after the camera focuses. If a note matches, enter the passphrase. Choose **Lock** when finished.
 
 ## How it works
 
-Four corner targets locate the design. The reader samples four rings of 32 cells to reconstruct a random 128-bit ID from two alternating patterns. Checksums help reject mixed and damaged patterns. A still frame supplies only one pattern. The scanner processes frames locally and makes no token API requests.
+Mesh draws a single animated surface of particles. Their colors encode the ID directly. The scanner measures color across the folds, estimates the position and orientation of the pattern and checks the recovered data. Mesh uses a fixed palette. Avoid filters, grayscale conversion, heavy compression and glare. Use the original exported video for best results.
+
+Capsule, Dot and Diamond use four independently moving rings. Their patterns change together. Each ring carries part of the ID and indicates its own rotation. The reader uses the two continuous rims to estimate perspective.
+
+Each of the eight patterns holds 16 bits of the 128-bit ID. Each pattern lasts 100 ms, so the sequence repeats every 0.8 seconds, independent of the animation speed slider. The reader samples up to about 30 times a second. It can start anywhere in the loop and fill gaps on the next pass. It discards samples older than four seconds and ignores duplicates. Low light, glare, motion and camera focus can increase scan time.
+
+Earlier two-pattern videos with corner targets and fixed-ring circular clips still work in this reader. Use the updated reader for new circular exports. The scanner processes frames locally and makes no token API requests.
 
 ## Limits
 

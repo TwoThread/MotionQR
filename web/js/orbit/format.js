@@ -1,10 +1,15 @@
-// Orbit v1. Coordinates are centred on an 800-unit square. Every phase has
+// Orbit v3. Coordinates are centred on an 800-unit square. Every phase has
 // four rings of 32 samples, clockwise from 12 o'clock, MSB first.
-export const ANCHOR = 315;
+export const RIM = 364;
+export const INNER = 160;
+export const RIM_WIDTH = 10;
+export const LANE_RADII = [193, 237, 281, 325];
+export const COUNT = 8;
+export const PHASE_MS = 100;
 export const CELLS = Array.from({ length: 128 }, (_, i) => {
   const ring = i >> 5;
   const angle = (i % 32 + (ring % 2) / 2) * Math.PI / 16;
-  const r = 193 + 44 * ring;
+  const r = LANE_RADII[ring];
   return { x: r * Math.sin(angle), y: -r * Math.cos(angle), angle, ring };
 });
 
@@ -13,7 +18,7 @@ export function newId() {
 }
 
 // CRCs reject misread cells and mixed frames. They do not authenticate a user.
-function crc(bytes) {
+export function crc(bytes) {
   let c = -1;
   for (const b of bytes) {
     c ^= b;
@@ -22,47 +27,91 @@ function crc(bytes) {
   return ~c >>> 0;
 }
 
+// Each lane has a unique run of five lights followed by three gaps.
+// The six remaining quartets each light two positions, so a run of five
+// cannot occur in the data. Every pattern has exactly 17 lights per lane.
+const DIGITS = [3, 0, 4, 1, 5, 2];
+const SYMBOLS = [0b1100, 0b1010, 0b1001, 0b0101, 0b0011, 0b0110];
+
+function encodeLane(value) {
+  const bits = [1, 1, 1, 1, 1, 0, 0, 0];
+  // Six base-six digits hold 15 bits. Interleave high and low digits
+  // to spread the changing symbols around the circle.
+  for (const digit of DIGITS) {
+    const symbol = SYMBOLS[Math.floor(value / 6 ** digit) % 6];
+    for (let i = 3; i >= 0; i--) bits.push((symbol >> i) & 1);
+  }
+  return bits;
+}
+
 export function phases(id) {
   if (!/^[a-f0-9]{32}$/.test(id)) throw new Error("Invalid Orbit ID");
   const bytes = Uint8Array.from(id.match(/../g), v => parseInt(v, 16));
   const group = crc(bytes);
-  return [0, 1].map(phase => {
-    const frame = new Uint8Array(16);
-    frame.set([0xd4 + phase, group >> 16, group >> 8, group]);
-    frame.set(bytes.slice(phase * 8, phase * 8 + 8), 4);
-    new DataView(frame.buffer).setUint32(12, crc(frame.subarray(0, 12)));
-    return CELLS.map((_, i) => (frame[i >> 3] >> (7 - i % 8)) & 1);
+  return Array.from({ length: COUNT }, (_, phase) => {
+    const pair = (bytes[phase * 2] << 8) | bytes[phase * 2 + 1];
+    return LANE_RADII.flatMap((_, ring) => {
+      const checkByte = (group >>> (24 - 8 * ring)) & 255;
+      const nibble = (pair >>> (12 - 4 * ring)) & 15;
+      return encodeLane((checkByte << 7) | (phase << 4) | nibble);
+    });
   });
 }
 
-// Try the four possible choices of top-left anchor. Staggered lanes remain
-// aligned after each quarter turn.
-export function parsePhase(bits) {
-  if (bits.length !== 128) return null;
-  for (let turn = 0; turn < 4; turn++) {
-    const buf = new Uint8Array(16);
-    for (let i = 0; i < 128; i++) {
-      const j = (i & ~31) + ((i + turn * 8) % 32);
-      buf[i >> 3] |= bits[j] << (7 - i % 8);
+export function decodeLane(bits) {
+  if (bits.length !== 32) return null;
+  let marker = 0;
+  for (let i = 0; i < 39; i++) {
+    marker = ((marker << 1) | bits[i & 31]) & 255;
+    if (marker !== 0xf8) continue;
+    let value = 0;
+    for (const digit of DIGITS) {
+      let symbol = 0;
+      for (let j = 0; j < 4; j++) symbol = (symbol << 1) | bits[++i & 31];
+      const index = SYMBOLS.indexOf(symbol);
+      if (index < 0) return null;
+      value += index * 6 ** digit;
     }
-    if ((buf[0] & 254) !== 0xd4 || crc(buf.subarray(0, 12)) !== new DataView(buf.buffer).getUint32(12)) continue;
-    return { phase: buf[0] & 1, group: (buf[1] << 16) | (buf[2] << 8) | buf[3], part: buf.slice(4, 12) };
+    return value < 32768 ? value : null;
   }
   return null;
 }
 
+export function combineLanes(lanes) {
+  if (lanes.length !== 4 || lanes.some(v => v === null)) return null;
+  const phase = (lanes[0] >> 4) & 7;
+  if (lanes.some(v => ((v >> 4) & 7) !== phase)) return null;
+  const group = lanes.reduce((sum, value) => sum * 256 + (value >> 7), 0);
+  const pair = lanes.reduce((sum, value) => sum * 16 + (value & 15), 0);
+  return { total: COUNT, phase, group, part: [pair >> 8, pair & 255] };
+}
+
+export function parsePhase(bits) {
+  if (bits.length !== 128) return null;
+  return combineLanes(LANE_RADII.map((_, i) => decodeLane(bits.slice(32 * i, 32 * i + 32))));
+}
+
 export class Reader {
-  last = null;
+  parts = new Map();
 
   push(frame, now) {
     if (!frame) return null;
-    const prev = this.last;
-    this.last = { ...frame, now };
-    if (!prev || prev.phase === frame.phase || frame.group !== prev.group || now - prev.now > 4000) return null;
+    const { group, phase, total, part } = frame;
+    if (group !== this.group || total !== this.total || frame.mesh !== this.mesh) this.parts.clear();
+    this.mesh = frame.mesh;
+    this.group = group;
+    this.total = total;
+    for (const [index, entry] of this.parts) {
+      if (now - entry.now > 4000) this.parts.delete(index);
+    }
+    this.parts.set(phase, { part, now });
+    if (this.parts.size !== total) return null;
+
     const bytes = new Uint8Array(16);
-    for (const f of [prev, frame]) bytes.set(f.part, f.phase * 8);
-    if ((crc(bytes) & 0xffffff) !== frame.group) return null;
-    this.last = null;
+    for (const [index, entry] of this.parts) bytes.set(entry.part, index * (16 / total));
+    this.parts.clear();
+    const checksum = crc(bytes);
+    if ((total === 2 || this.mesh ? checksum & 0xffffff : checksum) !== group) return null;
     return Array.from(bytes, b => b.toString(16).padStart(2, "0")).join("");
   }
 }

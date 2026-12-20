@@ -1,16 +1,18 @@
+import { meshPhases } from "./mesh-format.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
 import { newId, phases, Reader } from "./format.js";
 import { readPhase } from "./reader.js";
 import { seal, unseal } from "./vault.js";
-import { framesToGray } from "../common.js";
+import { framePixels, grayscale } from "../common.js";
+import { readMesh } from "./mesh-reader.js";
 
 const $ = id => document.getElementById(id);
 const art = $("art"), g = art.getContext("2d");
 const video = $("video"), scratch = document.createElement("canvas");
 const KEY = "motionqr.orbit.v1.";
-let design = { ...DEFAULT }, id = newId(), frames = phases(id);
+let design = { ...DEFAULT }, id = newId(), frames = phases(id), particles = meshPhases(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
-let seconds = 0.3, last = 0, scanning = false, session = null;
+let seconds = 0.3, motionTime = 0.3, last = 0, scanning = false, session = null;
 let saving = false, recording = false;
 const say = msg => { $("notice").textContent = msg; };
 
@@ -27,7 +29,7 @@ function library() {
       const code = name.slice(KEY.length);
       if (!/^[a-f0-9]{32}$/.test(code)) continue;
       const item = read(code);
-      menu.add(new Option((item.design.initials || "Orbit") + " · " + code.slice(0, 8), code));
+      menu.add(new Option((item.design.shape === "Mesh" ? "Mesh" : item.design.initials || "Orbit") + " · " + code.slice(0, 8), code));
     }
     const current = read(id);
     menu.value = current ? id : "";
@@ -40,10 +42,15 @@ function library() {
 }
 
 function repaint() {
-  draw(g, frames, design, seconds);
+  draw(g, design.shape === "Mesh" ? particles : frames, design, seconds, motionTime);
 }
 
 function sync() {
+  const mesh = design.shape === "Mesh";
+  $("custom").hidden = mesh;
+  $("description").textContent = mesh
+    ? "The moving dots carry eight patterns in 0.8 seconds. Keep the colors intact when sharing."
+    : "Four moving rings carry eight patterns in 0.8 seconds.";
   for (const key of ["initials", "ink", "accent", "speed"]) $(key).value = design[key];
   for (const key of ["shape", "motion"]) {
     for (const btn of $(key).children) btn.setAttribute("aria-pressed", String(design[key] === btn.value));
@@ -57,6 +64,7 @@ function switchCode(key) {
   stop();
   id = key;
   frames = phases(id);
+  particles = meshPhases(id);
   design = { ...DEFAULT, ...read(id)?.design };
   library();
   sync();
@@ -178,18 +186,29 @@ function stop() {
 function sample(now) {
   const source = session.preview ? art : video;
   if (source === video && (!video.videoWidth || video.readyState < 2)) return;
-  const phase = readPhase(framesToGray(source, scratch, 480), 480);
+  session.start ??= performance.now();
+  const pixels = framePixels(source, scratch, 480);
+  const mesh = session.preview && design.shape === "Mesh";
+  const phase = mesh ? readMesh(pixels, 480)
+    : readMesh(pixels, 480) ?? readPhase(grayscale(pixels), 480);
   if (!phase) return;
   const key = session.reader.push(phase, now);
-  if (!key) return say("First pattern read. Hold steady…");
+  if (!key) {
+    const count = session.reader.parts.size;
+    if (count !== session.count) say("Reading pattern " + count + " of " + phase.total + "…");
+    session.count = count;
+    return;
+  }
+  const elapsed = ((performance.now() - session.start) / 1000).toFixed(2);
+  const timing = phase.total + "/" + phase.total + " in " + elapsed + " s";
   stop();
-  say("Both patterns read · " + key.slice(0, 8).toUpperCase());
+  say("Scan complete · " + timing);
   try {
     const match = read(key);
     if (match?.note) vault(key, false);
-    else if (match) say("Saved design matched · " + (match.design.initials || "Orbit") + " · " + key.slice(0, 8).toUpperCase());
-    else if (key === id) say("Scan passed. Add a private note to this design.");
-    else say("Code recognized · " + key.slice(0, 8).toUpperCase() + ". No match in this browser.");
+    else if (match) say("Saved design matched · " + key.slice(0, 8).toUpperCase() + " · " + timing);
+    else if (key === id) say("Scan passed · " + timing);
+    else say("Code recognized · " + key.slice(0, 8).toUpperCase() + " · " + timing + ". No matching note.");
   } catch {
     say("Code recognized. Browser storage is unavailable.");
   }
@@ -270,7 +289,7 @@ $("export").onclick = () => {
     sync();
   };
   try {
-    const recorder = new MediaRecorder(stream, { mimeType: type || "", videoBitsPerSecond: 6000000 });
+    const recorder = new MediaRecorder(stream, { mimeType: type || "", videoBitsPerSecond: 32000000 });
     let failed = false;
     recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
     recorder.onerror = () => { failed = true; };
@@ -298,14 +317,16 @@ $("export").onclick = () => {
 
 let sampledAt = 0;
 function animate(now) {
-  if (now - last >= 1000 / 32) {
+  if (now - last >= 1000 / 64) {
     if (!paused && !scanning) {
-      seconds += Math.min(0.1, (now - last) / 1000);
+      const dt = Math.min(0.1, (now - last) / 1000);
+      seconds += dt;
+      motionTime += dt * design.speed;
       repaint();
     }
     last = now;
   }
-  if (session && now - sampledAt > 100) {
+  if (session && now - sampledAt >= 1000 / 32) {
     sampledAt = now;
     if (session.preview && now - session.start > 6000) {
       stop();
