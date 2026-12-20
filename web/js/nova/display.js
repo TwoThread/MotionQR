@@ -98,7 +98,7 @@ window.novaPreview = (token, t, at) => {
 
 function drawPhoneQr() {
   const qr = qrcode(0, "M");
-  qr.addData(`${location.origin}/nova-scan`);
+  qr.addData(`${location.origin}/nova-scan${params.has("diag") ? "?diag=1" : ""}`);
   qr.make();
   const n = qr.getModuleCount();
   const c = $("phoneQr");

@@ -1,4 +1,4 @@
-// Local server that mimics the Vercel deployment: static files + /api/token.
+// Local server that mimics the Vercel deployment: static files + /api/token + /api/telemetry.
 // Usage: npm run dev   (then open http://localhost:3000)
 
 import fs from "node:fs";
@@ -7,6 +7,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import handler from "../api/token.js";
+import telemetry from "../api/telemetry.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT) || 3000;
@@ -16,6 +17,7 @@ http
   .createServer((req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/api/token") return handler(req, res);
+    if (url.pathname === "/api/telemetry") return telemetry(req, res);
     let p = url.pathname === "/" ? "/index.html" : url.pathname;
     if (!path.extname(p)) p += ".html"; // like cleanUrls on Vercel
     const file = path.join(root, p);
