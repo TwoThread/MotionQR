@@ -5,7 +5,7 @@ import { FIELD_SIZE } from "./mesh-format.js";
 
 const { sin, cos, sqrt } = Math;
 const buffers = new WeakMap();
-let surface;
+let surface, cloudSurface;
 
 // Derive the slow, whole-body turn and breath from all four ID words.
 // The faster local trajectories carry the recoverable motion packets.
@@ -20,10 +20,14 @@ function signature(frames) {
 }
 
 // Attach each dot on the sheet to the three nearest samples once.
-function buildSurface() {
+function buildSurface(cloud = false) {
+  // A repeatable scatter keeps each grain attached to its own patch.
+  let state = 0x109def;
+  const jitter = () => ((state = Math.imul(state, 1664525) + 1013904223 >>> 0) / 4294967296 - 0.5);
   const points = [];
   projectMesh("Orbit", 0, (px, py, depth, radius, u, v, wave) => {
-    const x = px / MESH_RADIUS, y = py / MESH_RADIUS;
+    const x = px / MESH_RADIUS + (cloud ? 0.043 * jitter() : 0);
+    const y = py / MESH_RADIUS + (cloud ? 0.043 * jitter() : 0);
     const edge = Math.min(1, Math.max(0, (sqrt(x * x + y * y) - 0.68) / 0.43));
     let a0 = 0, a1 = 0, a2 = 0, p = 0, q = 0, h = 0;
     for (let j = 0; j < FLOW.length; j++) {
@@ -55,7 +59,8 @@ export function drawFlow(g, design, frames, seconds, time) {
     vx[i] = offsets[i] * FLOW[i].dx;
     vy[i] = offsets[i] * FLOW[i].dy;
   }
-  surface ??= buildSurface();
+  const cloud = design.shape === "Cloud";
+  const points = cloud ? (cloudSurface ??= buildSurface(true)) : (surface ??= buildSurface());
   const data = image.data;
   new Uint32Array(data.buffer).fill(0xff000000);
   const t = time * 0.56;
@@ -66,27 +71,30 @@ export function drawFlow(g, design, frames, seconds, time) {
   const rc = zoom * cos(rotation), rs = zoom * sin(rotation);
   const bend = (isWave ? 0.034 : 0.022) * sin(1.6 * t + seed);
   const skew = 0.02 * cos(t * 1.35 - seed);
-  for (const { x, y, u, v, wave, depth, radius, edge, a0, a1, a2, p, q, h } of surface) {
+  for (const { x, y, u, v, wave, depth, radius, edge, a0, a1, a2, p, q, h } of points) {
     const mx = p * vx[a0] + q * vx[a1] + h * vx[a2];
     const my = p * vy[a0] + q * vy[a1] + h * vy[a2];
     const influence = Math.min(1, Math.max(0, 1.9 - 3.25 * edge));
     const d = (p * offsets[a0] + q * offsets[a1] + h * offsets[a2]) * influence;
     const turn = edge * 0.014 * sin(2 * v + t);
     const swell = edge * 0.01 * sin(3 * u + 4 * v + t);
-    const fx = x * (1 + swell) - y * turn + mx * 0.0012 * influence;
-    const fy = y * (1 + swell) + x * turn + my * 0.0012 * influence;
+    // Let the interior eddies drift while preserving the silhouette for alignment.
+    const ripple = cloud ? 0.019 * (1 - edge) * sin(10 * x + 4 * y + wave + t) : 0;
+    const fx = x * (1 + swell) + ripple * y - y * turn + mx * 0.0012 * influence;
+    const fy = y * (1 + swell) - ripple * x + x * turn + my * 0.0012 * influence;
     const rx = rc * fx - rs * fy, ry = rs * fx + rc * fy;
     const cx = n / 2 + (1 + bend) * rx + skew * ry;
     const cy = n / 2 + (1 - bend) * ry + skew * rx;
     const light = (0.5 + 0.5 * sin(2 * u + 6 * v + 1.6 * wave - t)) ** 2;
     const strength = (0.23 + 0.77 * light) * (0.6 + 0.4 * depth);
-    const blue = 110 + 80 * strength;
-    const green = blue * (0.23 + 0.65 * light);
-    const red = blue * (0.32 - 0.16 * light);
+    // Cloud accumulates ink density. Invert it once after all grains overlap.
+    const blue = cloud ? 106 + 77 * strength : 110 + 80 * strength;
+    const green = blue * (cloud ? 0.44 + 0.18 * light : 0.23 + 0.65 * light);
+    const red = blue * (cloud ? 0.08 + 0.10 * light : 0.32 - 0.16 * light);
     const base = (1.60 + 0.60 * strength + 0.16 * depth) * scale * (0.68 + 0.32 * radius) + 0.53;
     // Depth changes the apparent area gradually. Limit the radius and
     // peak emission even where the folds overlap.
-    const size = Math.min(2.75 * scale + 0.52, base * Math.exp(0.024 * d));
+    const size = Math.min(2.75 * scale + 0.52, (cloud ? base * 0.79 : base) * Math.exp(0.024 * d));
     const shading = Math.min(1.42, 0.90 * Math.exp(0.081 * d));
     if (cx < size || cy < size || cx >= n - size || cy >= n - size) continue;
     const inv = 1 / (size * size);
@@ -101,6 +109,14 @@ export function drawFlow(g, design, frames, seconds, time) {
         data[k + 1] += green * weight;
         data[k + 2] += blue * weight;
       }
+    }
+  }
+  if (cloud) {
+    for (let i = 0; i < data.length; i += 4) {
+      const b = data[i + 2];
+      data[i + 2] = 255 - data[i];
+      data[i + 1] = 255 - data[i + 1];
+      data[i] = 255 - b;
     }
   }
   g.putImageData(image, 0, 0);

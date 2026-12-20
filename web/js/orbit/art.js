@@ -5,7 +5,7 @@ import { CELLS, LANE_RADII, RIM, INNER, RIM_WIDTH, PHASE_MS, COUNT } from "./for
 export const DEFAULT = {
   ink: "#00eaff", accent: "#8733ff", shape: "Mesh", motion: "Orbit", initials: "BD", speed: 1
 };
-export const SHAPES = ["Mesh", "Drift", "Capsule", "Dot", "Diamond"];
+export const SHAPES = ["Mesh", "Drift", "Cloud", "Capsule", "Dot", "Diamond"];
 export const MOTIONS = ["Orbit", "Bloom", "Wave"];
 
 const TAU = 2 * Math.PI;
@@ -87,7 +87,7 @@ function monogram(g, initials) {
 export function draw(g, frames, design, seconds, t = seconds * design.speed) {
   const { ink, accent, shape, motion } = design;
 
-  if (shape === "Drift") return drawFlow(g, design, frames, seconds, t);
+  if (shape === "Drift" || shape === "Cloud") return drawFlow(g, design, frames, seconds, t);
 
   // Keep the optical clock independent of the decorative speed control.
   const tick = seconds * 1000 / PHASE_MS;

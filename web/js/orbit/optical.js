@@ -19,10 +19,13 @@ export class OpticalReader {
     const gray = grayscale(pixels);
     const locked = now - this.detected < 450;
     const group = this.kind === "Drift" && now - this.detected < 800 ? this.reader.group : undefined;
-    const search = preview === "Drift" || (!preview && (!locked || this.flow));
-    const pose = search ? locateFlow(gray, n) : null;
+    const motionPreview = preview === "Drift" || preview === "Cloud";
+    const search = motionPreview || (!preview && (!locked || this.flow));
+    // Keep unmodified pixels for legacy readers when a light field is rejected.
+    const flowGray = search ? gray.slice() : gray;
+    const pose = search ? locateFlow(flowGray, n) : null;
     this.pose = pose;
-    const current = { gray, now, pose };
+    const current = { gray: pose?.cloud ? flowGray : gray, now, pose };
     this.history = this.history.filter(item => now - item.now <= 110 && item.gray.length === gray.length);
     let phase = pose ? readFlow(this.history, current, n, group) : null;
     this.history.push(current);
@@ -30,7 +33,7 @@ export class OpticalReader {
     // Once a motion packet validates, skip the other formats while
     // tracking. A lost target automatically releases the lock.
     if (phase) this.target = pose;
-    else if (preview === "Drift" || (this.flow && locked)) {
+    else if (motionPreview || (this.flow && locked)) {
       this.target = locked ? pose : null;
       return null;
     } else {
@@ -54,7 +57,7 @@ export class OpticalReader {
     this.detected = now;
     this.kind = phase.drift ? "Drift" : phase.mesh ? "Mesh" : "Ring";
     const key = this.reader.push(phase, now);
-    return { key, count: key ? phase.total : this.reader.parts.size, total: phase.total, kind: this.kind };
+    return { key, count: key ? phase.total : this.reader.parts.size, total: phase.total, kind: phase.flow && pose?.cloud ? "Cloud" : this.kind };
   }
 
   // Older recordings moved horizontal patches. Preserve their sampling

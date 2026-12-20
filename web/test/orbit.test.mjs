@@ -359,3 +359,57 @@ test("Mesh stays readable when a dark page surrounds the display in a phone fram
     assert.equal(result, i === 7 ? id : null);
   }
 });
+
+test("Cloud recovers the Drift ID on white across motion styles and exposure changes", () => {
+  const g = particleCanvas(size), frames = driftPhases(id);
+  for (const [motion, fps] of [["Bloom", 20], ["Wave", 24], ["Orbit", 30]]) {
+    const reader = new OpticalReader();
+    let result;
+    for (let i = 0; i < fps * 2; i++) {
+      if (i % 7 === 3) continue;
+      draw(g, frames, { ...DEFAULT, shape: "Cloud", motion }, 1.19 + i / fps);
+      const gain = 0.76 + 0.12 * Math.sin(i * 0.4);
+      const gray = grayscale(g.pixels);
+      for (let j = 0; j < gray.length; j++) {
+        g.pixels[j * 4] = g.pixels[j * 4 + 1] = g.pixels[j * 4 + 2] = gray[j] * gain;
+      }
+      result = reader.push(g.pixels, size, i * 1000 / fps);
+      if (result?.key) break;
+    }
+    assert.equal(result?.key, id, motion);
+    assert.equal(result.kind, "Cloud");
+    assert.equal(result.total, 4);
+  }
+});
+
+test("Cloud preview cannot recover an ID from a repeated still", () => {
+  const g = particleCanvas(size), scanner = new OpticalReader();
+  draw(g, driftPhases(id), { ...DEFAULT, shape: "Cloud" }, 0.17);
+  for (let i = 0; i < 30; i++) {
+    assert.equal(scanner.push(g.pixels, size, i * 33, { preview: "Cloud" }), null);
+  }
+});
+
+test("Cloud ignores the blurred edges of a bright square against dark UI", () => {
+  const side = 180, margin = (size - side) / 2;
+  const g = particleCanvas(side), frames = driftPhases(id);
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  const reader = new OpticalReader();
+  let result;
+  for (let i = 0; i < 60; i++) {
+    draw(g, frames, { ...DEFAULT, shape: "Cloud" }, 2.32 + i / 30);
+    for (let y = -1; y <= side; y++) {
+      for (let x = -1; x <= side; x++) {
+        const d = Math.min(x, y, side - 1 - x, side - 1 - y);
+        const j = 4 * ((y + margin) * size + x + margin);
+        for (let c = 0; c < 3; c++) {
+          pixels[j + c] = d < 0 ? 35 : d === 0 ? 220 : g.pixels[(y * side + x) * 4 + c];
+        }
+        pixels[j + 3] = 255;
+      }
+    }
+    result = reader.push(pixels, size, i * 1000 / 30, { camera: true });
+    if (result?.key) break;
+  }
+  assert.equal(result?.key, id);
+});

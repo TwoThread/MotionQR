@@ -34,3 +34,9 @@ Earlier two-pattern videos with corner targets and fixed-ring circular clips sti
 - Design settings and IDs are visible in local storage. Optional notes are encrypted using Web Crypto AES-GCM with a passphrase-derived key. Anyone with a copy of the saved record and the passphrase can read that note.
 - Return to the same browser profile, hostname and port. No cloud sync, backup or passphrase reset is provided. Clearing site data removes designs and notes. Keep a separate copy of important information.
 - Camera access requires permission and localhost or HTTPS. Export format and playback support depend on the browser. Live camera performance still needs testing on physical devices.
+
+## Cloud preview
+
+Open /orbit#cloud or choose Cloud in the Shape controls. Select Test scan to decode the moving canvas. To read a recording, choose Scan and Open video. Use this updated scanner on both devices for a camera test over HTTPS.
+
+Cloud carries the same 128-bit ID and six patterns as Drift. A repeatable scatter breaks up the mesh, and the inner particles swirl while the outer folds provide alignment. The scanner estimates the white level inside the detected field and converts the blue-on-white dots to positive grayscale contrast before comparing frames. It ignores straight edges around the display. Any four distinct valid patterns reconstruct the ID. A recording can still be replayed. This is a visual identifier for Orbit and does not pair Apple devices.

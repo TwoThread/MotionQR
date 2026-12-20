@@ -11,7 +11,8 @@ import { framePixels } from "../common.js";
 const $ = id => document.getElementById(id);
 const art = $("art"), g = art.getContext("2d");
 const video = $("video"), scratch = document.createElement("canvas");
-const isParticle = shape => shape === "Mesh" || shape === "Drift";
+const isFlow = shape => shape === "Drift" || shape === "Cloud";
+const isParticle = shape => shape === "Mesh" || isFlow(shape);
 const KEY = "motionqr.orbit.v1.";
 let design = { ...DEFAULT }, id = newId(), frames = phases(id), particles = meshPhases(id), drift = driftPhases(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -45,12 +46,14 @@ function library() {
 }
 
 function repaint() {
-  draw(g, design.shape === "Drift" ? drift : design.shape === "Mesh" ? particles : frames, design, seconds, motionTime);
+  draw(g, isFlow(design.shape) ? drift : design.shape === "Mesh" ? particles : frames, design, seconds, motionTime);
 }
 
 function sync() {
   $("custom").hidden = isParticle(design.shape);
-  $("description").textContent = design.shape === "Drift"
+  $("description").textContent = design.shape === "Cloud"
+    ? "The moving blue particles carry your ID. Choose Test scan to read it from the animation."
+    : isFlow(design.shape)
     ? "Your ID shapes the motion of the whole surface. Keep the animation playing to scan it."
     : design.shape === "Mesh"
     ? "The moving dots carry eight patterns in 0.8 seconds. Keep the colors intact when sharing."
@@ -214,7 +217,7 @@ function sample(now) {
     else session.samples++;
     if (now - session.fpsAt >= 1000) {
       const fps = Math.round(1000 * session.samples / (now - session.fpsAt));
-      $("rate").textContent = fps + " fps" + (fps < 20 ? " · Drift needs 20+ fps. Try brighter lighting." : "");
+      $("rate").textContent = fps + " fps" + (fps < 20 ? " · Motion scanning needs 20+ fps. Try brighter lighting." : "");
       session.samples = 0;
       session.fpsAt = now;
     }
@@ -331,7 +334,7 @@ $("export").onclick = () => {
   if (!art.captureStream || !window.MediaRecorder) return say("This browser cannot export a video.");
   stop();
   const wasPaused = paused, chunks = [];
-  const stream = art.captureStream(design.shape === "Drift" ? 60 : 30);
+  const stream = art.captureStream(isFlow(design.shape) ? 60 : 30);
   const type = ["video/mp4", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
   const finish = () => {
     stream.getTracks().forEach(track => track.stop());
@@ -369,7 +372,7 @@ $("export").onclick = () => {
 
 let sampledAt = 0;
 function animate(now) {
-  if (design.shape === "Drift" || now - last >= 1000 / 64) {
+  if (isFlow(design.shape) || now - last >= 1000 / 64) {
     if (!paused && !scanning) {
       const dt = Math.min(0.1, (now - last) / 1000);
       seconds += dt;
@@ -390,6 +393,7 @@ function animate(now) {
   }
   requestAnimationFrame(animate);
 }
+if (window.location?.hash === "#cloud") design.shape = "Cloud";
 if (window.location?.hash === "#drift") design.shape = "Drift";
 library();
 sync();

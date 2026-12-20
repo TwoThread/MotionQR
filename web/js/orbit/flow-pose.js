@@ -15,7 +15,20 @@ function findField(gray, n) {
         high = Math.max(high, gray[p]);
       }
     }
-    if (high - low > 12 && high > 19) active[y * w + x] = 1;
+    if (high - low <= 12 || high <= 19) continue;
+    // A white canvas against a dark page can create a connected two-block
+    // border after scaling. Require texture across both axes of a bright tile.
+    if (high > 155) {
+      let across = 0, down = 0;
+      const origin = y * step * n + x * step;
+      for (let j = 0; j < step; j++) {
+        const row = origin + j * n, col = origin + j;
+        across += Math.abs(gray[row] - gray[row + step - 1]);
+        down += Math.abs(gray[col] - gray[col + (step - 1) * n]);
+      }
+      if (Math.min(across, down) < 18) continue;
+    }
+    active[y * w + x] = 1;
   }
   // Exclude thin lines such as a screen bezel or adjacent UI text.
   const raw = active.slice();
@@ -64,9 +77,36 @@ const rays = Array.from({ length: 128 }, (_, i) => {
 
 // The asymmetric silhouette gives scale and rotation without a border.
 // Ignore isolated pixels outside the mesh and reject occluded rays.
+// Estimate the paper white from the interior of the candidate only.
+// Crops can include dark bezels and bright UI outside the animation.
+function paperWhite(gray, n, pose) {
+  const histogram = new Uint32Array(256);
+  const r = Math.floor(pose.r * 0.55);
+  let count = 0;
+  for (let y = Math.floor(pose.y) - r; y < pose.y + r; y += 3) {
+    for (let x = Math.floor(pose.x) - r; x < pose.x + r; x += 3) {
+      if (x < 0 || y < 0 || x >= n || y >= n) continue;
+      histogram[gray[y * n + x]]++;
+      count++;
+    }
+  }
+  let sum = 0, median = 0;
+  for (let i = 0; i < histogram.length; i++) {
+    sum += histogram[i];
+    if (sum < count / 2) median = i;
+    if (sum >= count * 0.98) return median > 110 ? i : 0;
+  }
+  return 0;
+}
+
 export function locateFlow(gray, n) {
   const pose = findField(gray, n);
   if (!pose || pose.r < 44) return null;
+  const white = paperWhite(gray, n, pose);
+  if (white) {
+    pose.cloud = true;
+    for (let i = 0; i < gray.length; i++) gray[i] = Math.max(0, white - gray[i]);
+  }
   const samples = [];
   for (const { x, y, a } of rays) {
     let count = 0;

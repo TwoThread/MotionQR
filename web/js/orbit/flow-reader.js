@@ -97,7 +97,7 @@ function flowPacket(values, group) {
 // Compare frames far enough apart for small dots to move measurably.
 // Prefer a second interval over waiting for another cycle after a miss.
 export function readFlow(history, current, n, group) {
-  const candidates = history.filter(item => item.pose && item.pose.fine === current.pose.fine)
+  const candidates = history.filter(item => item.pose && item.pose.cloud === current.pose.cloud && item.pose.fine === current.pose.fine)
     .sort((a, b) => Math.abs(current.now - a.now - 72) - Math.abs(current.now - b.now - 72));
   // On distant targets a single-pixel change can hide an entire
   // row of dots. Also sample a wider area to average sensor noise.

@@ -38,6 +38,7 @@ input[type=color]::-webkit-color-swatch { border: 0; border-radius: 6px; }
 #initials { text-align: center; font-weight: 700; letter-spacing: .1em; }
 fieldset, .speed { border: 0; padding: 0; margin: 17px 0 0; }
 .options { margin-top: 7px; }
+#shape { display: grid; grid-template-columns: repeat(3, 1fr); }
 .options button { padding-inline: 4px; }
 output { float: right; color: var(--mint); font-variant-numeric: tabular-nums; }
 input[type=range] { accent-color: var(--mint); padding: 0; margin: 10px 0 0; }
