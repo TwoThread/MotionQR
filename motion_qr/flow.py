@@ -19,14 +19,17 @@ import numpy as np
 class FlowParams:
     """Parameters for ``cv2.calcOpticalFlowFarneback`` and accumulation.
 
-    ``winsize`` should comfortably exceed the dot spacing so every window
-    contains several dots; ``clip`` bounds a single pair's contribution so a
+    Small windows and a single pyramid level work best: the encoder's motion
+    is only a few pixels per frame, and large windows straddle module
+    boundaries where figure and ground move in opposite directions, which
+    rounds off module corners. Raise ``levels`` for fast dot speeds or
+    shaky webcam footage. ``clip`` bounds a single pair's contribution so a
     few wild flow vectors (e.g. at respawns) cannot dominate the sum.
     """
 
     pyr_scale: float = 0.5
-    levels: int = 3
-    winsize: int = 15
+    levels: int = 1
+    winsize: int = 7
     iterations: int = 3
     poly_n: int = 5
     poly_sigma: float = 1.2
