@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nova · Motion QR</title>
+  <link rel="stylesheet" href="/nova.css">
+</head>
+<body>
+  <header>
+    <h1 dir="ltr">Nova</h1>
+    <nav><a href="/nova" aria-current="page">תצוגה</a><a href="/nova-scan">סורק</a></nav>
+  </header>
+  <main class="nova">
+    <div class="stage">
+      <canvas id="blob" width="720" height="720" aria-label="קוד Nova מונפש"></canvas>
+    </div>
+    <div id="flash" class="flash info" role="status">טוען קוד…</div>
+    <div class="row">
+      <span>החלפה בעוד <b id="seconds">—</b></span>
+      <span>סריקות <b id="count">0</b></span>
+      <button id="pause" aria-pressed="false">השהיה</button>
+    </div>
+  </main>
+  <script type="module" src="/js/nova/display.js"></script>
+</body>
+</html>

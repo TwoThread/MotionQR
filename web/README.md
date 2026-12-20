@@ -19,6 +19,21 @@ Vercel as a static site plus one serverless function.
 
 Open `/orbit` to design an animated personal code and scan it with the Orbit reader. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
 
+## Nova code
+
+`/nova` shows the single-use token as a deforming sphere of neon dots, and
+`/nova-scan` reads it with the phone camera. The data is in the dot colours,
+painted in screen space around the sphere's centre: 16 angular sectors by 2
+rings, cyan for 0 and violet for 1, with one white sector that marks where
+sector 0 is (so the phone can be held at any angle). Sectors 1-3 carry the
+symbol index and sectors 4-15 carry 24 data bits. The 12-byte token plus 6
+Reed-Solomon bytes (corrects 3 bad bytes) loops as 6 symbols of 0.4 s, so
+one pass takes 2.4 s. The pattern turns slowly and its edges are blended, so
+it reads as lighting rather than slices. The reader finds the sphere as the
+largest bright island inside the view, measures its outline the same way
+the renderer does (`js/nova/shape.js`), averages each symbol over the frames
+it is shown, and redeems `MQ:` + token through the same API.
+
 ## Motion styles
 
 Use the thumbnail buttons on the display to change the effect. The selected

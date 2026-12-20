@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Nova · סורק</title>
+  <link rel="stylesheet" href="/nova.css">
+</head>
+<body>
+  <header>
+    <h1 dir="ltr">Nova</h1>
+    <nav><a href="/nova">תצוגה</a><a href="/nova-scan" aria-current="page">סורק</a></nav>
+  </header>
+  <main class="nova">
+    <div class="scanner">
+      <video id="video" playsinline muted></video>
+      <div class="ring"></div>
+    </div>
+    <div class="meter" aria-hidden="true"><i id="meter"></i></div>
+    <div id="result" class="flash info" role="status">לחץ "הפעל מצלמה"</div>
+    <div class="row">
+      <button id="start">הפעל מצלמה</button>
+      <span class="mono" dir="ltr" id="info"></span>
+    </div>
+  </main>
+  <script type="module" src="/js/nova/scan.js"></script>
+</body>
+</html>
