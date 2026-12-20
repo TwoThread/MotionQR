@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Motion QR · תצוגה</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Motion QR</h1>
+    <nav><a href="/">תצוגה</a><a href="/scan">סורק</a></nav>
+  </header>
+  <main class="layout">
+    <div class="stage" id="stage">
+      <canvas id="field" width="720" height="720" aria-label="קוד QR שנראה רק בתנועה"></canvas>
+      <canvas id="reveal" width="720" height="720" class="hidden" style="opacity:.45"></canvas>
+    </div>
+    <aside class="panel">
+      <h2>קוד חד-פעמי שנראה רק בתנועה</h2>
+      <p>כל פריים לבד הוא רעש אקראי. הקוד קיים רק בכיוון התנועה: נקודות בתוך המודולים הכהים זזות למעלה, וכל השאר זזות למטה. כל קוד תקף לסריקה אחת, ומתחלף מיד אחריה (או אחרי 60 שניות).</p>
+      <div id="flash" class="flash info">טוען קוד…</div>
+      <div class="status" id="status"></div>
+      <button id="pause" aria-pressed="false">⏸ הקפא תנועה (תראה שאין כלום בפריים)</button>
+      <button id="showMask" aria-pressed="false">👁 הצג את הקוד המוסתר</button>
+      <button id="selftest" aria-pressed="false">🔁 סריקה עצמית מהמסך הזה</button>
+      <div class="mini hidden" id="selfBox">
+        <canvas id="selfView" width="400" height="400"></canvas>
+        <p>מה שהסורק "רואה": תנועה למעלה בשחור, למטה בלבן.</p>
+      </div>
+      <h2>לסרוק מהטלפון</h2>
+      <div class="mini">
+        <canvas id="phoneQr" width="200" height="200"></canvas>
+        <p>סרוק את הקוד הרגיל הזה כדי לפתוח את הסורק בטלפון, ואז כוון את המצלמה לריבוע הנקודות. מצלמה רגילה לא תזהה בו כלום.</p>
+      </div>
+    </aside>
+  </main>
+  <script src="/vendor/jsQR.js"></script>
+  <script type="module" src="/js/display.js"></script>
+</body>
+</html>
