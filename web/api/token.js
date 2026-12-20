@@ -1,11 +1,12 @@
 // Token API, one function so that the in-memory fallback is shared.
 //
 //   GET  /api/token                 -> new token {token, payload, expiresAt}
-//   GET  /api/token?format=short    -> 8-byte token for Nova codes
+//   GET  /api/token?format=short    -> 8-byte token
+//   GET  /api/token?format=nova     -> 6-byte token for Nova codes
 //   GET  /api/token?status=<token>  -> {used, valid} (the display polls this)
 //   POST /api/token {payload}       -> {status: ok|already_used|expired|unknown}
 
-import { isUsed, issueShortToken, issueToken, redeem, storage, verifyToken } from "./_tokens.js";
+import { isUsed, issueNovaToken, issueShortToken, issueToken, redeem, storage, verifyToken } from "./_tokens.js";
 
 async function readJson(req) {
   if (req.body && typeof req.body === "object") return req.body;
@@ -36,7 +37,8 @@ export default async function handler(req, res) {
         const valid = verifyToken(status);
         return send(res, 200, { used: await isUsed(status), valid, storage: storage() });
       }
-      const issued = url.searchParams.get("format") === "short" ? issueShortToken() : issueToken();
+      const format = url.searchParams.get("format");
+      const issued = format === "nova" ? issueNovaToken() : format === "short" ? issueShortToken() : issueToken();
       return send(res, 200, { ...issued, storage: storage() });
     }
     if (req.method === "POST") {

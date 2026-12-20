@@ -203,16 +203,14 @@ export function analyze(rgba, n) {
   const mid = (lo + hi) / 2;
   const soft = (c) => (Number.isNaN(hue[c]) ? 0 : Math.max(-1, Math.min(1, (hue[c] - mid) / (spread / 2))));
 
-  // Index: 3 bits and their parity in the cells right after the marker.
+  // Index: 2 bits in the sector right after the marker.
   let confidence = 1;
-  const ib = [];
+  let symbol = 0;
   for (let c = 0; c < INDEX_CELLS; c++) {
     const v = soft(RINGS + c);
-    ib.push(v > 0 ? 1 : 0);
+    symbol = (symbol << 1) | (v > 0 ? 1 : 0);
     confidence = Math.min(confidence, Math.abs(v));
   }
-  if ((ib[0] ^ ib[1] ^ ib[2]) !== ib[3]) return { stable: false, cx, cy, radius: meanR, reason: "fade" };
-  const symbol = (ib[0] << 2) | (ib[1] << 1) | ib[2];
   const data = new Float32Array(DATA_BITS);
   for (let k = 0; k < DATA_BITS; k++) {
     const v = soft(DATA_FIRST * RINGS + k);

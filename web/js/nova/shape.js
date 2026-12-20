@@ -2,24 +2,23 @@
 // sits: the centre of the sphere's outline (not of its brightness, which
 // folds and highlights pull around) and its radius in every direction.
 
-export const BINS = 120; // divisible by the 12 sectors
+export const BINS = 140; // divisible by the 14 sectors
 const TAU = 2 * Math.PI;
-const QUANTILE = 0.97;
 
 export const binOf = (dx, dy) => Math.floor((Math.atan2(dy, dx) / TAU + 1) * BINS) % BINS;
 
 /** Outline radius per angular bin around (cx, cy), lightly smoothed. */
 export function outline(xs, ys, count, cx, cy) {
-  const lists = Array.from({ length: BINS }, () => []);
+  // Farthest point per bin (the inputs are already cleaned of stray points:
+  // visible dots for the renderer, one connected island for the reader).
+  const raw = new Float32Array(BINS);
   for (let i = 0; i < count; i++) {
     const dx = xs[i] - cx, dy = ys[i] - cy;
-    lists[binOf(dx, dy)].push(Math.hypot(dx, dy));
+    const b = binOf(dx, dy);
+    const d = dx * dx + dy * dy;
+    if (d > raw[b]) raw[b] = d;
   }
-  const raw = new Float32Array(BINS);
-  for (let b = 0; b < BINS; b++) {
-    const l = lists[b].sort((p, q) => p - q);
-    raw[b] = l.length ? l[Math.floor((l.length - 1) * QUANTILE)] : 0;
-  }
+  for (let b = 0; b < BINS; b++) raw[b] = Math.sqrt(raw[b]);
   const sil = new Float32Array(BINS);
   for (let b = 0; b < BINS; b++) sil[b] = (raw[(b + BINS - 1) % BINS] + 2 * raw[b] + raw[(b + 1) % BINS]) / 4;
   return sil;

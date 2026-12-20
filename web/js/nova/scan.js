@@ -6,7 +6,7 @@ import { PREFIX } from "./codec.js";
 import { STATUS_TEXT, redeem } from "../common.js";
 
 const N = 256; // analysis resolution (high enough for a code ~2 m away)
-const CROP = 0.86; // matches the dashed circle (7% inset)
+const CROP = 0.96; // nearly the whole view, so the code can be read up close (matches the 2% inset circle)
 const REPEAT_MS = 4000;
 
 const HINTS = {

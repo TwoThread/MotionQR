@@ -18,7 +18,7 @@ function rng(seed) {
 }
 
 /** Sample the rendered screen as a camera would see it, into an n x n RGBA frame. */
-function film(src, out, { cover, angle, noise, cast, rand, room = [16, 18, 22] }) {
+function film(src, out, { cover, angle, noise, cast, rand, room = [16, 18, 22], mix = 0 }) {
   const k = SIZE / (cover * N);
   const c = Math.cos(angle), s = Math.sin(angle);
   for (let y = 0; y < N; y++) {
@@ -38,6 +38,8 @@ function film(src, out, { cover, angle, noise, cast, rand, room = [16, 18, 22] }
             b += src[o + 2];
           }
         }
+        // Sensor colour crosstalk, then exposure gain (clipped at 255).
+        [r, g, b] = [r + mix * (g + b) / 2, g + mix * (r + b) / 2, b + mix * (r + g) / 2];
         r = (r / 9) * 1.4 * cast[0] + 12;
         g = (g / 9) * 1.4 * cast[1] + 12;
         b = (b / 9) * 1.4 * cast[2] + 14;
@@ -97,17 +99,19 @@ test("symbols round-trip and always show both colours", () => {
     symbols.forEach((s, k) => flat.set(s, k * DATA_BITS));
     assert.equal(decodeBits(flat), token);
   }
-  const zeros = encodeSymbols("AAAAAAAAAAA");
+  const zeros = encodeSymbols("AAAAAAAA");
   for (const s of zeros) assert.ok(s.some((b) => b) && s.some((b) => !b));
 });
 
 const CAMERAS = {
   "straight, close": { cover: 0.8, angle: 0, noise: 8, cast: [1, 1, 1] },
+  "very close (sphere fills the view)": { cover: 1.1, angle: 0.1, noise: 8, cast: [1, 1, 1] },
   "tilted 30 deg, warm cast": { cover: 0.6, angle: 0.52, noise: 20, cast: [1.15, 1, 0.85] },
   "upside down, cool cast, 20 fps": { cover: 0.5, angle: 3.0, noise: 25, cast: [0.85, 1, 1.2], dropEvery: 3 },
   "sideways, small": { cover: 0.35, angle: -1.57, noise: 12, cast: [1, 1, 1] },
   "far away (about 2 m)": { cover: 0.17, angle: 0.8, noise: 10, cast: [1, 1, 1] },
   "overexposed": { cover: 0.6, angle: -0.4, noise: 10, cast: [3, 3, 3] },
+  "phone camera: very bright, colours bleeding": { cover: 0.5, angle: 0.2, noise: 10, cast: [5, 5, 5], mix: 0.3 },
   "screen in a bright room": { cover: 0.55, angle: 0.3, noise: 15, cast: [1, 1, 1], room: [150, 140, 120] },
 };
 

@@ -6,8 +6,8 @@ import { BINS, binOf, shape } from "./shape.js";
 import { CYCLE_MS, FADE, RINGS, RING_SPLIT, SECTORS, SYMBOL_MS, SYMBOLS, cellValue, encodeSymbols } from "./codec.js";
 
 export const COLORS = {
-  zero: [24, 206, 255], // cyan
-  one: [170, 70, 255], // violet
+  zero: [0, 205, 255], // cyan (no red, so it stays cyan when a camera overexposes)
+  one: [178, 24, 255], // violet (almost no green, for the same reason)
   marker: [236, 242, 255], // white
 };
 const SPIN = 0.14; // rad/s the code pattern turns around the centre
