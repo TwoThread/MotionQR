@@ -54,27 +54,38 @@ function boxBlur(src, n, r, out = new Float32Array(src.length)) {
 }
 
 function percentiles(a, ps) {
-  const sample = [];
-  for (let i = 0; i < a.length; i += 3) sample.push(a[i]);
-  sample.sort((x, y) => x - y);
+  const sample = new Float32Array(Math.ceil(a.length / 7));
+  for (let i = 0, k = 0; i < a.length; i += 7) sample[k++] = a[i];
+  sample.sort();
   return ps.map((p) => sample[Math.min(sample.length - 1, Math.floor(p * sample.length))]);
 }
 
-/** Flood fill from `seed` over pixels where `ok(i)` holds; returns a 0/1 mask. */
+let STACK = new Int32Array(0);
+
+/**
+ * Flood fill (4-connected) from `seeds` over pixels where `ok(i)` holds,
+ * writing `id` into `labels`. Calls `visit(i)` for every pixel filled.
+ */
+function fill(n, labels, id, seeds, ok, visit) {
+  if (STACK.length < n * n) STACK = new Int32Array(n * n);
+  const stack = STACK;
+  let top = 0;
+  for (const s of seeds) if (!labels[s] && ok(s)) (labels[s] = id), (stack[top++] = s);
+  const last = n * n - n;
+  while (top) {
+    const i = stack[--top];
+    if (visit) visit(i);
+    const x = i % n;
+    if (i >= n && !labels[i - n] && ok(i - n)) (labels[i - n] = id), (stack[top++] = i - n);
+    if (i < last && !labels[i + n] && ok(i + n)) (labels[i + n] = id), (stack[top++] = i + n);
+    if (x > 0 && !labels[i - 1] && ok(i - 1)) (labels[i - 1] = id), (stack[top++] = i - 1);
+    if (x < n - 1 && !labels[i + 1] && ok(i + 1)) (labels[i + 1] = id), (stack[top++] = i + 1);
+  }
+}
+
 function flood(n, seeds, ok) {
   const mask = new Uint8Array(n * n);
-  const stack = [];
-  for (const s of seeds) if (ok(s) && !mask[s]) (mask[s] = 1), stack.push(s);
-  while (stack.length) {
-    const i = stack.pop();
-    const x = i % n;
-    for (const j of [i - n, i + n, x > 0 ? i - 1 : -1, x < n - 1 ? i + 1 : -1]) {
-      if (j >= 0 && j < n * n && !mask[j] && ok(j)) {
-        mask[j] = 1;
-        stack.push(j);
-      }
-    }
-  }
+  fill(n, mask, 1, seeds, ok);
   return mask;
 }
 
@@ -88,7 +99,7 @@ export function analyze(rgba, n) {
   // pixels), so a warm or cool cast does not tint the whole screen blue or
   // yellow. A dark-themed cloud's brightest pixels are blue, and are left be.
   const lum = [];
-  for (let p = 0; p < rgba.length; p += 4 * 7) lum.push(Math.min(rgba[p], rgba[p + 1], rgba[p + 2]));
+  for (let p = 0; p < rgba.length; p += 4 * 13) lum.push(Math.min(rgba[p], rgba[p + 1], rgba[p + 2]));
   lum.sort((a, b) => a - b);
   const bright = lum[Math.floor(lum.length * 0.98)];
   const white = [0, 0, 0];
@@ -110,29 +121,24 @@ export function analyze(rgba, n) {
   const FLOOR = Math.max(3, 0.15 * top);
   const label = new Int32Array(n * n);
   let best = null;
+  const above = (k) => soft[k] > FLOOR;
   for (let i = 0, id = 0; i < n * n; i++) {
     if (label[i] || soft[i] <= FLOOR) continue;
     id++;
-    const stack = [i];
-    label[i] = id;
     let area = 0, edge = 0, top = i;
-    while (stack.length) {
-      const j = stack.pop();
+    fill(n, label, id, [i], above, (j) => {
       area++;
       const x = j % n;
       if (x === 0 || x === n - 1 || j < n || j >= n * (n - 1)) edge++;
       if (soft[j] > soft[top]) top = j;
-      for (const k of [j - n, j + n, x > 0 ? j - 1 : -1, x < n - 1 ? j + 1 : -1]) {
-        if (k >= 0 && k < n * n && !label[k] && soft[k] > FLOOR) (label[k] = id), stack.push(k);
-      }
-    }
+    });
     const score = area * (edge > Math.sqrt(area) * 0.6 ? 0.15 : 1);
     if (!best || score > best.score) best = { score, id, top };
   }
   if (!best) return null;
-  const inside = [];
-  for (let i = 0; i < n * n; i += 2) if (label[i] === best.id) inside.push(soft[i]);
-  inside.sort((x, y) => x - y);
+  const picked = [];
+  for (let i = 0; i < n * n; i += 5) if (label[i] === best.id) picked.push(soft[i]);
+  const inside = Float32Array.from(picked).sort();
   const peak = inside[Math.floor(inside.length * 0.97)];
   if (peak < 5) return null;
   const bg = 0;
@@ -210,7 +216,7 @@ export function analyze(rgba, n) {
     for (let b = 0; b < BINS; b++) row[b] = sd > 0 ? (row[b] - mean) / sd : 0;
   }
   if (spread < 0.04 * (peak - bg)) return { reason: "contrast", cx, cy, radius };
-  return { profile, cx, cy, radius };
+  return { profile, cx, cy, radius, peak };
 }
 
 /** Value of a circular row at a fractional bin. */
@@ -283,6 +289,8 @@ export class NovaReader {
     this.track = []; // [time ms, turn in radians]
     this.lastSeen = -Infinity;
     this.token = null;
+    // Latest numbers for diagnostics: registration quality, decode, turn rate.
+    this.stats = { corr: null, decoded: false, errors: null, rate: this.stats?.rate ?? null };
   }
 
   /** 0..1 for a progress bar: gathering frames, then watching the cloud turn. */
@@ -310,6 +318,7 @@ export class NovaReader {
     const kept = tr.filter(([t, a]) => Math.abs(a - (slope * t + icept)) < 0.08);
     if (kept.length >= 6 && kept.length < tr.length) [slope, icept] = fit(kept);
     const rate = slope * 1000; // rad/s
+    this.stats.rate = rate;
     return rate > SPIN * 0.45 && rate < SPIN * 2.2;
   }
 
@@ -341,6 +350,7 @@ export class NovaReader {
         scores.set(s, c);
         if (c > bestC) (bestC = c), (bestS = s);
       }
+      this.stats.corr = bestC;
       if (bestC < 0.15) return { view, token: null, waiting: this.token ? "turning" : undefined };
       // Sub-bin peak.
       const cm = scores.get(bestS - 1) ?? corr(bestS - 1), cp = scores.get(bestS + 1) ?? corr(bestS + 1);
@@ -359,6 +369,8 @@ export class NovaReader {
 
     if (this.frames >= 3) {
       const got = decodeProfile(this.avg);
+      this.stats.decoded = !!got;
+      this.stats.errors = got ? got.errors : null;
       if (got) this.token = got.token;
     }
     if (!this.token) return { view, token: null };

@@ -27,6 +27,57 @@ scratch.width = scratch.height = N;
 const g = scratch.getContext("2d", { willReadFrequently: true });
 const reader = new NovaReader();
 
+// Opt-in diagnostics (/nova-scan?diag=1): every 2 s, post timing and
+// detection counters to /api/telemetry. No images, tokens or identifiers.
+const DIAG = new URLSearchParams(location.search).has("diag");
+const diag = {
+  session: Math.random().toString(36).slice(2, 10),
+  start: 0, // camera or clip start (performance.now)
+  events: {}, // first cloud / first decode / accepted / redeemed, ms after start
+  camera: null,
+  win: null,
+};
+function diagWindow() {
+  return { frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0 };
+}
+function diagEvent(name) {
+  if (DIAG && diag.events[name] === undefined) diag.events[name] = Math.round(performance.now() - diag.start);
+}
+function diagSend(extra = {}) {
+  const w = diag.win;
+  if (!DIAG || !w || !w.frames) return;
+  const body = {
+    session: diag.session,
+    t: Math.round(performance.now() - diag.start),
+    camera: diag.camera,
+    frames: w.frames,
+    fps: Math.round((w.frames * 1000) / 2000),
+    grabMs: Math.round(w.grabMs / w.frames),
+    readMs: Math.round(w.readMs / w.frames),
+    maxMs: Math.round(w.maxMs),
+    gapMaxMs: Math.round(w.gapMax),
+    reasons: w.reasons,
+    radiusPct: Math.round((100 * w.radius) / Math.max(1, w.reasons.ok || 0) / N),
+    peak: Math.round(w.peak / Math.max(1, w.reasons.ok || 0)),
+    corr: w.corrN ? Math.round((100 * w.corr) / w.corrN) / 100 : null,
+    decoded: w.decoded,
+    errors: w.errors,
+    rate: w.rate,
+    events: diag.events,
+    ...extra,
+  };
+  diag.win = diagWindow();
+  fetch("/api/telemetry", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), keepalive: true }).catch(() => {});
+}
+function diagStart() {
+  if (!DIAG) return;
+  diag.start = performance.now();
+  diag.events = {};
+  diag.win = diagWindow();
+  clearInterval(diag.timer);
+  diag.timer = setInterval(() => diagSend(), 2000);
+}
+
 let busy = false;
 let lastToken = null;
 let lastAt = 0;
@@ -47,7 +98,10 @@ async function onToken(token) {
   lastAt = now;
   busy = true;
   show("נמצא קוד, בודק מול השרת…", "info");
+  diagEvent("accepted");
   const status = await redeem(PREFIX + token);
+  diagEvent("redeemed");
+  diagSend({ status });
   const [msg, kind] = STATUS_TEXT[status] ?? STATUS_TEXT.error;
   show(msg, kind);
   if (navigator.vibrate) navigator.vibrate(status === "ok" ? 80 : [40, 60, 40]);
@@ -76,11 +130,40 @@ function drawOverlay(view) {
 function processFrame() {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w) return;
+  const t0 = performance.now();
   const side = Math.min(w, h) * CROP;
   g.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, N, N);
-  const { view, token, waiting } = reader.push(g.getImageData(0, 0, N, N).data, N, performance.now());
+  const pixels = g.getImageData(0, 0, N, N).data;
+  const t1 = performance.now();
+  const { view, token, waiting } = reader.push(pixels, N, t1);
+  const t2 = performance.now();
   const reason = waiting || (view ? (view.stable ? "ok" : view.reason) : "none");
   counts[reason] = (counts[reason] || 0) + 1;
+  if (DIAG && diag.win) {
+    const d = diag.win;
+    d.frames++;
+    d.grabMs += t1 - t0;
+    d.readMs += t2 - t1;
+    d.maxMs = Math.max(d.maxMs, t2 - t0);
+    if (d.last) d.gapMax = Math.max(d.gapMax, t0 - d.last);
+    d.last = t0;
+    const key = view?.profile ? "ok" : reason;
+    d.reasons[key] = (d.reasons[key] || 0) + 1;
+    if (waiting) d.reasons[waiting] = (d.reasons[waiting] || 0) + 1;
+    if (view?.profile) {
+      d.radius += view.radius;
+      d.peak += view.peak;
+      diagEvent("cloud");
+    }
+    const st = reader.stats;
+    if (st.corr !== null) (d.corr += st.corr), d.corrN++;
+    if (st.decoded) {
+      d.decoded++;
+      d.errors[st.errors] = (d.errors[st.errors] || 0) + 1;
+      diagEvent("decoded");
+    }
+    if (st.rate !== null) d.rate = Math.round(st.rate * 100) / 100;
+  }
   drawOverlay(view);
   $("meter").style.width = `${Math.round(reader.progress * 100)}%`;
   if (!busy) {
@@ -147,17 +230,23 @@ $("start").addEventListener("click", async () => {
       audio: false,
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
     });
-    await tameExposure(stream.getVideoTracks()[0]);
+    const track = stream.getVideoTracks()[0];
+    await tameExposure(track);
+    const set = track.getSettings?.() ?? {};
+    diag.camera = { w: set.width, h: set.height, fps: set.frameRate, exposure: set.exposureMode, focus: set.focusMode, comp: set.exposureCompensation };
     video.srcObject = stream;
     video.loop = false;
     await video.play();
     $("start").classList.add("hidden");
     show(HINTS.none, "info");
+    diagStart();
     loop();
   } catch (err) {
     show(`אין גישה למצלמה: ${err.name}`, "bad");
   }
 });
+
+if (DIAG) $("info").textContent = "מצב אבחון פעיל: נתוני זמנים (בלי תמונות) נשלחים לשרת";
 
 // Read a clip filmed with the phone (useful to test without a live screen).
 $("file").addEventListener("change", async () => {
@@ -170,6 +259,8 @@ $("file").addEventListener("change", async () => {
   try {
     await video.play();
     show("קורא מהסרטון…", "info");
+    diag.camera = { clip: true };
+    diagStart();
     loop();
   } catch (err) {
     show(`לא הצלחתי לנגן את הסרטון: ${err.name}`, "bad");
