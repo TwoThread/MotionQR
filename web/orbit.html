@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Orbit · Motion QR</title>
+  <link rel="stylesheet" href="/orbit.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/" aria-label="Motion QR home"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="20" cy="20" r="18" stroke-dasharray="9 3"/><circle cx="20" cy="20" r="12" stroke-dasharray="4 3"/><circle cx="20" cy="20" r="5" fill="currentColor"/></svg>Motion QR <span>/</span> Orbit</a>
+    <nav aria-label="Personal codes"><button id="designTab" aria-pressed="true">Design</button><button id="scanTab" aria-pressed="false">Scan</button></nav>
+  </header>
+  <main>
+    <section class="viewer" aria-label="Animated code">
+      <div class="artwork">
+        <canvas id="art" width="800" height="800" aria-label="Personal Orbit code"></canvas>
+        <video id="video" muted playsinline hidden></video>
+      </div>
+      <div class="transport"><button id="pause">Pause</button><span id="tag"></span><button id="test">Test scan</button></div>
+      <p id="notice" role="status"></p>
+    </section>
+    <section id="designer">
+      <div class="eyebrow">ORBIT &nbsp; / &nbsp; 01</div>
+      <h1>Make your mark.</h1>
+      <p>Design a moving code. Orbit reads two patterns to recognize it. Add a private note if you like.</p>
+      <div class="row">
+        <label>Initials<input id="initials" maxlength="2" value="BD" autocomplete="off" dir="auto"></label>
+        <label>First color<input type="color" id="ink" value="#5dfade"></label>
+        <label>Second color<input type="color" id="accent" value="#ad86ff"></label>
+      </div>
+      <fieldset><legend>Shape</legend><div id="shape" class="options"></div></fieldset>
+      <fieldset><legend>Movement</legend><div id="motion" class="options"></div></fieldset>
+      <label class="speed">Speed <output id="readSpeed" for="speed"></output>
+        <input id="speed" type="range" min="0.6" max="1.6" step="0.1" value="1">
+      </label>
+      <div class="actions"><button class="primary" id="store">Save design</button><button id="export">Export video</button></div>
+      <div class="library">
+        <select id="library" aria-label="Saved codes"></select><button id="save">Add private note</button><button id="new">New code</button>
+      </div>
+      <p class="hint">Only the artwork and ID appear in the video. Use the same browser and passphrase to open your note. Clearing site data deletes your saved notes.</p>
+    </section>
+    <section id="scanner" hidden>
+      <div class="eyebrow">ORBIT &nbsp; / &nbsp; READER</div>
+      <h1>Scan a mark.</h1>
+      <p>Keep all four white targets in view for two seconds. Use a second screen or select an exported video.</p>
+      <div class="actions"><button class="primary" id="camera">Start camera</button><button id="import">Open video</button></div>
+      <input type="file" accept="video/*" id="file" hidden>
+      <p class="hint">Camera frames stay in this browser. Still photos and ordinary QR codes won’t work.</p>
+    </section>
+  </main>
+  <dialog id="lock">
+    <form id="vault">
+      <h2 id="title">Add a private note</h2>
+      <p id="help">The note stays encrypted in this browser. There is no passphrase recovery.</p>
+      <label id="noteLabel">Message or link<textarea id="note" dir="auto" maxlength="2000" rows="3" required></textarea></label>
+      <label id="passLabel">Passphrase<input type="password" id="secret" required minlength="12" maxlength="256" autocomplete="off" placeholder="At least 12 characters"></label>
+      <label id="confirmLabel">Confirm passphrase<input type="password" id="confirm" required autocomplete="off"></label>
+      <p id="error" role="alert"></p>
+      <div class="actions"><button class="primary" id="submit">Save and lock</button><button type="button" id="close">Cancel</button></div>
+    </form>
+  </dialog>
+  <script type="module" src="/js/orbit/studio.js"></script>
+</body>
+</html>

@@ -15,6 +15,10 @@ Vercel as a static site plus one serverless function.
   against the API, which answers ok / already_used / expired / unknown.
 - `/api/token`: issues, checks and redeems tokens (see `api/_tokens.js`).
 
+## Personal codes
+
+Open `/orbit` to design an animated personal code and scan it with the Orbit reader. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
+
 ## Motion styles
 
 Use the thumbnail buttons on the display to change the effect. The selected

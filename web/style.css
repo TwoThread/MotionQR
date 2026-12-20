@@ -117,3 +117,8 @@ button[aria-pressed="true"] { background: #13344a; border-color: var(--accent); 
   .panel .status { gap: 12px; font-size: 13px; }
   .styles button, #payload { font-size: 11px; }
 }
+@media (max-width: 480px) {
+  .display header { padding-inline: 12px; gap: 8px; flex-wrap: wrap; }
+  .display nav a { padding-inline: 8px; }
+  .display h1 { font-size: 16px; gap: 6px; white-space: nowrap; }
+}
