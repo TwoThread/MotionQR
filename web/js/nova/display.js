@@ -71,6 +71,17 @@ function tick(now) {
   requestAnimationFrame(tick);
 }
 
+// Light (default) or dark: the cloud is built for one background, so switch
+// by reloading with the other theme (the server hands out a fresh token).
+$("theme").textContent = theme === "dark" ? "מצב בהיר" : "מצב כהה";
+$("theme").addEventListener("click", () => {
+  const next = new URLSearchParams(location.search);
+  if (theme === "dark") next.delete("theme");
+  else next.set("theme", "dark");
+  const q = next.toString();
+  location.search = q ? `?${q}` : "";
+});
+
 $("pause").addEventListener("click", () => {
   paused = !paused;
   $("pause").setAttribute("aria-pressed", String(paused));
