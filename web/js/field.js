@@ -4,11 +4,14 @@
 // random-dot layers with identical density, one moving up (figure = dark
 // modules) and one moving down (ground). A frame shows figure dots whose
 // centre is inside the QR mask and ground dots whose centre is outside it.
-// Any single frame is uniform noise; the code only exists in the motion.
+// Decorative lighting never uses the mask. Only motion carries the code.
 
 import qrcode from "../vendor/qrcode.mjs";
+import { Lighting, STYLES } from "./styles.js";
 
+export const STEP_HZ = 30;
 export const DEFAULTS = Object.freeze({
+  style: "classic",
   size: 720, // canvas side in pixels
   dotSize: 6, // larger than the Python default so a phone camera resolves the dots
   density: 0.12, // fraction of the area covered by dots
@@ -71,10 +74,22 @@ class DotLayer {
     }
   }
 
-  step() {
+  step(style, t) {
     const { size, vy, lifetime } = this;
     for (let i = 0; i < this.x.length; i++) {
-      let y = (this.y[i] + vy) % size;
+      // Shears preserve uniform density. Never steer particles using the mask.
+      let speed = vy;
+      if (style === "aurora") {
+        const drift = 0.65 * Math.sin(8 * this.y[i] / size + t);
+        this.x[i] = (this.x[i] + drift + size) % size;
+      } else if (style === "warp") {
+        speed *= 1 + 0.17 * Math.sin(4 * t);
+      } else if (style === "ripple") {
+        speed *= 1 + 0.18 * Math.sin(14 * this.x[i] / size - 3 * t);
+      } else if (style === "circuit") {
+        speed *= 0.8 + (Math.floor(this.x[i] * 56 / size) % 5) * 0.1;
+      }
+      let y = (this.y[i] + speed) % size;
       if (y < 0) y += size;
       this.y[i] = y;
       if (lifetime > 0 && ++this.age[i] >= lifetime) {
@@ -94,7 +109,15 @@ export class MotionField {
     const count = Math.max(1, Math.round((density * size * size) / (dotSize * dotSize)));
     this.figure = new DotLayer(size, count, -speed, lifetime);
     this.ground = new DotLayer(size, count, speed, lifetime);
+    this.ticks = 0;
+    this.setStyle(this.opt.style);
     this.setPayload(payload);
+  }
+
+  setStyle(style) {
+    if (!STYLES.includes(style)) throw new RangeError("Unknown motion style");
+    this.opt.style = style;
+    this.lighting = style === "classic" ? null : new Lighting(style, this.opt.size, this.opt.dotSize);
   }
 
   setPayload(payload) {
@@ -103,18 +126,21 @@ export class MotionField {
   }
 
   step() {
-    this.figure.step();
-    this.ground.step();
+    const t = ++this.ticks / STEP_HZ;
+    this.figure.step(this.opt.style, t);
+    this.ground.step(this.opt.style, t);
   }
 
-  /** Draw the current frame (white dots on black) into an RGBA buffer of size x size. */
+  /** Draw the current frame into an RGBA buffer of size x size. */
   render(rgba) {
     const { size, dotSize } = this.opt;
-    const n = size * size;
-    for (let i = 0; i < n; i++) {
-      const o = i * 4;
-      rgba[o] = rgba[o + 1] = rgba[o + 2] = 0;
-      rgba[o + 3] = 255;
+    if (this.lighting) {
+      this.lighting.paint(rgba, this.ticks / STEP_HZ);
+    } else {
+      for (let o = 0; o < size * size * 4; o += 4) {
+        rgba[o] = rgba[o + 1] = rgba[o + 2] = 0;
+        rgba[o + 3] = 255;
+      }
     }
     const half = dotSize >> 1;
     const draw = (layer, inside) => {
@@ -125,6 +151,10 @@ export class MotionField {
         // half-dots that outline the modules in a still frame.
         const hit = this.mask[(cy % size) * size + (cx % size)] === 1;
         if (hit !== inside) continue;
+        if (this.lighting) {
+          this.lighting.particle(rgba, cx, cy, i);
+          continue;
+        }
         for (let dy = -half; dy < dotSize - half; dy++) {
           const yy = (((cy + dy) % size) + size) % size;
           for (let dx = -half; dx < dotSize - half; dx++) {

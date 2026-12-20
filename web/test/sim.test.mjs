@@ -8,12 +8,16 @@ import { test } from "node:test";
 
 import { MotionDecoder } from "../js/decoder.js";
 import { MotionField } from "../js/field.js";
+import { STYLES } from "../js/styles.js";
 
 const jsQR = createRequire(import.meta.url)("../vendor/jsQR.js");
 
 function grayOf(rgba, size) {
   const g = new Uint8Array(size * size);
-  for (let i = 0; i < g.length; i++) g[i] = rgba[i * 4];
+  for (let i = 0; i < g.length; i++) {
+    const o = i * 4;
+    g[i] = (rgba[o] * 77 + rgba[o + 1] * 150 + rgba[o + 2] * 29) >> 8;
+  }
   return g;
 }
 
@@ -61,9 +65,9 @@ function mulberry32(a) {
   };
 }
 
-function scan({ cover, noise, shake, frames = 90 }) {
+function scan({ style, cover, noise, shake, frames = 90 }) {
   const payload = "MQ:AbCdEfGhIjKlMnOp";
-  const field = new MotionField(payload);
+  const field = new MotionField(payload, { style });
   const size = field.opt.size;
   const rgba = new Uint8ClampedArray(size * size * 4);
   const dec = new MotionDecoder(jsQR);
@@ -85,20 +89,57 @@ function scan({ cover, noise, shake, frames = 90 }) {
   return { text: null, frames };
 }
 
-test("decodes a code that fills most of the view", () => {
-  const res = scan({ cover: 0.85, noise: 6, shake: 0 });
-  assert.equal(res.text, "MQ:AbCdEfGhIjKlMnOp");
+// Seed the dot layers independently from camera jitter so failures reproduce.
+test.beforeEach((t) => {
+  t.mock.method(Math, "random", mulberry32(184));
 });
 
-test("decodes a smaller, noisier, slightly shaky code", () => {
-  const res = scan({ cover: 0.6, noise: 10, shake: 1 });
-  assert.equal(res.text, "MQ:AbCdEfGhIjKlMnOp");
-});
+for (const style of STYLES) {
+  test(`${style}: decodes a code that fills most of the view`, () => {
+    const res = scan({ style, cover: 0.85, noise: 6, shake: 0 });
+    assert.equal(res.text, "MQ:AbCdEfGhIjKlMnOp");
+  });
 
-test("a single still frame does not decode", () => {
-  const field = new MotionField("MQ:AbCdEfGhIjKlMnOp");
-  const size = field.opt.size;
-  const rgba = new Uint8ClampedArray(size * size * 4);
-  field.render(rgba);
-  assert.equal(jsQR(rgba, size, size), null);
+  test(`${style}: decodes a smaller, noisier, slightly shaky code`, () => {
+    const res = scan({ style, cover: 0.6, noise: 10, shake: 1 });
+    assert.equal(res.text, "MQ:AbCdEfGhIjKlMnOp");
+  });
+
+  test(`${style}: a single still frame does not decode`, () => {
+    const field = new MotionField("MQ:AbCdEfGhIjKlMnOp", { style });
+    const size = field.opt.size;
+    const rgba = new Uint8ClampedArray(size * size * 4);
+    field.render(rgba);
+    assert.equal(jsQR(rgba, size, size), null);
+  });
+}
+
+test("switching styles keeps the code, changes the artwork and respects a paused frame", () => {
+  const payload = "MQ:AbCdEfGhIjKlMnOp";
+  const field = new MotionField(payload, { size: 160, dotSize: 3 });
+  const { mask } = field;
+  const frames = [];
+  for (const style of STYLES) {
+    field.setStyle(style);
+    assert.equal(field.payload, payload);
+    assert.equal(field.mask, mask);
+    const still = new Uint8ClampedArray(160 * 160 * 4);
+    const next = new Uint8ClampedArray(still.length);
+    field.render(still);
+    field.render(next);
+    assert.deepEqual(next, still);
+    for (const other of frames) assert.notDeepEqual(still, other);
+    frames.push(still);
+  }
+  for (const style of STYLES) {
+    field.setStyle(style);
+    const before = new Uint8ClampedArray(160 * 160 * 4);
+    const after = new Uint8ClampedArray(before.length);
+    field.render(before);
+    field.step();
+    field.render(after);
+    assert.notDeepEqual(before, after);
+    field.setPayload("MQ:ZaBcDeFgHiJkLmNo");
+    assert.equal(field.opt.style, style);
+  }
 });

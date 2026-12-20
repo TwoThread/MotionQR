@@ -2,10 +2,10 @@
 
 import qrcode from "../vendor/qrcode.mjs";
 import { MotionDecoder } from "./decoder.js";
-import { MotionField } from "./field.js";
+import { STYLES } from "./styles.js";
+import { MotionField, STEP_HZ } from "./field.js";
 import { framesToGray, redeem } from "./common.js";
 
-const STEP_HZ = 30; // dot steps per second, independent of the monitor's refresh rate
 const POLL_MS = 800;
 
 const $ = (id) => document.getElementById(id);
@@ -16,7 +16,9 @@ const image = ctx.createImageData(size, size);
 
 let field = null;
 let current = null; // {token, payload, expiresAt}
-let paused = false;
+const requested = new URLSearchParams(location.search).get("style");
+let style = STYLES.includes(requested) ? requested : "classic";
+let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let scans = 0;
 let rotating = false;
 
@@ -24,6 +26,7 @@ function flash(text, kind = "info") {
   const el = $("flash");
   el.textContent = text;
   el.className = `flash ${kind}`;
+  updatePause();
 }
 
 async function newToken(reason) {
@@ -34,7 +37,10 @@ async function newToken(reason) {
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     current = await res.json();
     if (field) field.setPayload(current.payload);
-    else field = new MotionField(current.payload, { size });
+    else field = new MotionField(current.payload, { size, style });
+    resetPreview();
+    paintField();
+    updateStatus();
     drawReveal();
     if (reason) flash(reason, "ok");
     else flash("הקוד מוכן לסריקה", "info");
@@ -64,21 +70,59 @@ async function poll() {
 function updateStatus() {
   if (!current) return;
   const left = Math.max(0, Math.ceil((current.expiresAt - Date.now()) / 1000));
-  $("status").innerHTML = "";
-  const line = (label, value) => {
-    const div = document.createElement("div");
-    div.append(label, " ");
-    const b = document.createElement("b");
-    b.textContent = value;
-    div.append(b);
-    $("status").append(div);
-  };
-  line("מתחלף בעוד:", `${left} שנ'`);
-  line("סריקות מוצלחות:", String(scans));
-  const mono = document.createElement("div");
-  mono.className = "mono";
-  mono.textContent = current.payload;
-  $("status").append(mono);
+  $("seconds").textContent = `${left} שנ׳`;
+  $("count").textContent = String(scans);
+  $("payload").textContent = current.payload;
+}
+
+function paintField() {
+  field.render(image.data);
+  ctx.putImageData(image, 0, 0);
+}
+
+function resetPreview() {
+  if (!self) return;
+  self.decoder.reset();
+  self.frames = 0;
+  const view = $("selfView");
+  view.getContext("2d").clearRect(0, 0, view.width, view.height);
+}
+
+function chooseStyle(next) {
+  style = next;
+  for (const button of $("styles").children) {
+    button.setAttribute("aria-pressed", String(button.value === style));
+  }
+  if (field) {
+    field.setStyle(style);
+    resetPreview();
+    paintField();
+  }
+}
+
+function setupStyles() {
+  // Static thumbnails use the actual renderer once, with a sample payload.
+  for (const name of STYLES) {
+    const button = document.createElement("button");
+    button.value = name;
+    button.lang = "en";
+    const preview = document.createElement("canvas");
+    preview.width = preview.height = 160;
+    preview.setAttribute("aria-hidden", "true");
+    const g = preview.getContext("2d");
+    const thumb = g.createImageData(160, 160);
+    new MotionField("preview", { size: 160, dotSize: 3, density: 0.065, style: name }).render(thumb.data);
+    g.putImageData(thumb, 0, 0);
+    button.append(preview, name[0].toUpperCase() + name.slice(1));
+    button.addEventListener("click", () => {
+      chooseStyle(name);
+      const url = new URL(location.href);
+      url.searchParams.set("style", name);
+      history.replaceState(null, "", url);
+    });
+    $("styles").append(button);
+  }
+  chooseStyle(style);
 }
 
 function drawReveal() {
@@ -115,11 +159,13 @@ async function selfStep() {
   }
   view.putImageData(img, 0, 0);
   if (res.text && !self.busy && res.text === current?.payload) {
-    self.busy = true;
+    const session = self;
+    session.busy = true;
     const status = await redeem(res.text);
+    if (session !== self) return;
     if (status !== "ok") flash(`סריקה עצמית: ${status}`, "warn");
     self.decoder.reset();
-    setTimeout(() => (self && (self.busy = false)), 1200);
+    setTimeout(() => { session.busy = false; }, 1200);
   }
 }
 
@@ -128,17 +174,27 @@ $("selftest").addEventListener("click", (e) => {
   e.currentTarget.setAttribute("aria-pressed", String(on));
   $("selfBox").classList.toggle("hidden", !on);
   self = on ? { decoder: new MotionDecoder(window.jsQR), frames: 0, busy: false } : null;
+  resetPreview();
 });
+
+function updatePause() {
+  $("pause").setAttribute("aria-pressed", String(paused));
+  $("pause").querySelector("span").textContent = paused ? "המשך" : "השהיה";
+  const showPaused = paused && !!field && !$("flash").classList.contains("bad");
+  $("paused").hidden = !showPaused;
+  $("flash").hidden = showPaused;
+}
 
 $("pause").addEventListener("click", (e) => {
   paused = !paused;
-  e.currentTarget.setAttribute("aria-pressed", String(paused));
-  if (self) self.decoder.reset();
+  updatePause();
+  resetPreview();
 });
 
 $("showMask").addEventListener("click", (e) => {
   const on = e.currentTarget.getAttribute("aria-pressed") !== "true";
   e.currentTarget.setAttribute("aria-pressed", String(on));
+  e.currentTarget.querySelector("span").textContent = on ? "הסתרת הקוד" : "חשיפת הקוד";
   $("reveal").classList.toggle("hidden", !on);
 });
 
@@ -175,14 +231,12 @@ function frame(now) {
         // Sampling once per animation frame would skip steps whenever the
         // browser throttles the tab, and large jumps exceed the matcher's
         // search range.
-        field.render(image.data);
-        ctx.putImageData(image, 0, 0);
+        paintField();
         selfStep();
       }
     }
     if (stepped && !self) {
-      field.render(image.data);
-      ctx.putImageData(image, 0, 0);
+      paintField();
     }
   } else {
     debt = 0;
@@ -190,6 +244,8 @@ function frame(now) {
   requestAnimationFrame(frame);
 }
 
+setupStyles();
+updatePause();
 drawPhoneQr();
 newToken();
 setInterval(poll, POLL_MS);
