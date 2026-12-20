@@ -280,13 +280,54 @@ test("Drift tracks a small, tilted, off-center logo at 20 fps", () => {
   assert.equal(result?.key, id);
 });
 
+test("live Cloud scan uses the display clock even when camera timestamps and callbacks stall", () => {
+  const camera = new OrbitCamera(), g = particleCanvas(size), frames = driftPhases(id);
+  const video = {
+    videoWidth: size, videoHeight: size, readyState: 2, currentTime: 0,
+    requestVideoFrameCallback() { throw new Error("No camera callbacks"); }
+  };
+  const scratch = {
+    width: size, height: size,
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: g.pixels.slice() }) })
+  };
+  let result;
+  for (let i = 0; i < 45; i++) {
+    const now = i * 1000 / 30;
+    draw(g, frames, { ...DEFAULT, shape: "Cloud" }, 0.4 + now / 1000);
+    result = camera.poll(video, scratch, now);
+    assert.equal(camera.lastFrame, now);
+    assert.equal(camera.poll(video, scratch, now + 16), null);
+    if (result?.key) break;
+  }
+  assert.equal(result?.key, id);
+  assert.equal(result.kind, "Cloud");
+});
+
+test("live sampling ignores repeated images and recovers when fresh pixels arrive", () => {
+  const camera = new OrbitCamera(), video = { videoWidth: size, videoHeight: size, readyState: 1 };
+  const pixels = new Uint8ClampedArray(4 * size * size);
+  const scratch = {
+    getContext: () => ({ drawImage() {}, getImageData: () => ({ data: pixels.slice() }) })
+  };
+  const times = [];
+  camera.optics.push = (_, n, now) => times.push(now);
+  camera.poll(video, scratch, 0);
+  assert.equal(camera.lastFrame, null);
+  video.readyState = 2;
+  for (let t = 40; t <= 2000; t += 40) camera.poll(video, scratch, t);
+  assert.equal(camera.lastFrame, 40);
+  pixels.fill(128);
+  camera.poll(video, scratch, 2040);
+  assert.deepEqual(times, [40, 2040]);
+});
+
 test("camera samples a small target at native resolution and releases a lost crop", () => {
   const camera = new OrbitCamera(), crops = [];
   const video = { videoWidth: 720, videoHeight: 1280 };
   const scratch = {
     getContext: () => ({
       drawImage(_, x, y, w) { crops.push([x, y, w]); },
-      getImageData() { return { data: new Uint8ClampedArray(4 * size * size) }; }
+      getImageData() { return { data: new Uint8ClampedArray(4 * size * size).fill(crops.length) }; }
     })
   };
   const poses = [{ x: 320, y: 160, r: 50 }, { x: 240, y: 240, r: 75 }, null];

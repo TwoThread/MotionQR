@@ -9,6 +9,18 @@ export class OrbitCamera {
   optics = new OpticalReader();
   region = null;
   target = null;
+  lastRead = -Infinity;
+  lastFrame = null;
+  previous = null;
+
+  // Drive live capture from the display clock. A playing camera preview
+  // can have a frozen mediaTime or never fire requestVideoFrameCallback.
+  // Leave enough slack for a jittery 30 Hz animation loop.
+  poll(video, scratch, now) {
+    if (!video.videoWidth || video.readyState < 2 || now - this.lastRead < 24) return null;
+    this.lastRead = now;
+    return this.sample(video, scratch, now);
+  }
 
   sample(video, scratch, now) {
     const side = Math.min(video.videoWidth, video.videoHeight);
@@ -23,6 +35,16 @@ export class OrbitCamera {
       pixels = g.getImageData(0, 0, SIZE, SIZE).data;
     } else pixels = framePixels(video, scratch, SIZE);
 
+    // The screen can refresh faster than the camera. Do not count a repeated
+    // image as a new frame or let it displace useful motion history.
+    const words = new Uint32Array(pixels.buffer, pixels.byteOffset, SIZE * SIZE);
+    if (this.previous) {
+      let i = 0;
+      while (i < words.length && words[i] === this.previous[i]) i += 101;
+      if (i >= words.length) return null;
+    }
+    this.previous = words;
+    this.lastFrame = now;
     const result = this.optics.push(pixels, SIZE, now, { camera: true });
     const { target, pose } = this.optics;
     this.target = target && region ? {
@@ -42,7 +64,10 @@ export class OrbitCamera {
       }
     }
     // Never measure motion across a crop change. Keep validated packets.
-    if (this.region !== region) this.optics.history = [];
+    if (this.region !== region) {
+      this.optics.history = [];
+      this.previous = null;
+    }
     return result;
   }
 }

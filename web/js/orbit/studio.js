@@ -196,14 +196,30 @@ function stop() {
 
 function sample(now) {
   const source = session.preview ? art : video;
-  if (source === video && (!video.videoWidth || video.readyState < 2)) return;
+  if (!session.camera && source === video && (!video.videoWidth || video.readyState < 2)) return;
   session.start ??= performance.now();
   session.progressAt ??= now;
-  const result = session.camera ? session.camera.sample(video, scratch, now)
+  const result = session.camera ? session.camera.poll(video, scratch, now)
     : session.optics.push(framePixels(source, scratch, 480), 480, now, {
       preview: session.preview ? design.shape : undefined
     });
   if (session.camera) {
+    const lastFrame = session.camera.lastFrame;
+    if (lastFrame !== now) {
+      if (!session.stalled && now - (lastFrame ?? session.start) > 1500) {
+        session.stalled = true;
+        $("rate").textContent = "Waiting for camera frames";
+        say("The camera feed has stalled. Tap Stop, then Start camera to retry.");
+      }
+      return;
+    }
+    if (session.stalled || session.fpsAt == null) {
+      $("rate").textContent = "Camera active";
+      if (session.stalled) say("Looking for an Orbit code…");
+      session.stalled = false;
+      session.samples = 0;
+      session.fpsAt = now;
+    } else session.samples++;
     const guide = $("guide"), target = session.camera.target;
     if (target) {
       const x = (target.x - 240) / 384 * 100, y = (target.y - 240) / 384 * 100;
@@ -213,8 +229,6 @@ function sample(now) {
       guide.style.transform = "";
       guide.classList.remove("tracking");
     }
-    if (session.fpsAt == null) session.fpsAt = now;
-    else session.samples++;
     if (now - session.fpsAt >= 1000) {
       const fps = Math.round(1000 * session.samples / (now - session.fpsAt));
       $("rate").textContent = fps + " fps" + (fps < 20 ? " · Motion scanning needs 20+ fps. Try brighter lighting." : "");
@@ -291,6 +305,7 @@ async function start(file) {
       } });
       if (session !== active) return stream.getTracks().forEach(track => track.stop());
       video.srcObject = stream;
+      $("rate").textContent = "Starting camera…";
     }
     art.hidden = true;
     video.hidden = false;
@@ -298,7 +313,7 @@ async function start(file) {
     $("guide").classList.remove("tracking");
     $("guide").hidden = !active.camera;
     await video.play();
-    if (session !== active || !video.requestVideoFrameCallback) return;
+    if (session !== active || camera || !video.requestVideoFrameCallback) return;
     const onFrame = (now, metadata) => {
       if (session !== active) return;
       // Use the frame timestamp so a busy UI thread does not distort
@@ -382,8 +397,16 @@ function animate(now) {
     last = now;
   }
   const previewDue = session?.preview && now - sampledAt >= 1000 / 32;
-  const videoDue = session && !session.preview && !video.requestVideoFrameCallback && video.currentTime !== session.mediaTime;
-  if (previewDue || videoDue) {
+  const videoDue = session && !session.camera && !session.preview && !video.requestVideoFrameCallback && video.currentTime !== session.mediaTime;
+  if (session?.camera && video.srcObject) {
+    try {
+      sample(now);
+    } catch (error) {
+      console.error("Orbit camera frame failed", error);
+      stop();
+      say("Could not read the camera image. Restart the camera or open a video.");
+    }
+  } else if (previewDue || videoDue) {
     if (videoDue) session.mediaTime = video.currentTime;
     sampledAt = now;
     if (session.preview && now - session.start > 6000) {
