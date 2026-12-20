@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Motion QR · סורק</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header>
+    <h1>Motion QR · סורק</h1>
+    <nav><a href="/">תצוגה</a><a href="/scan">סורק</a></nav>
+  </header>
+  <main>
+    <div class="scanner">
+      <video id="video" playsinline muted></video>
+      <div class="frame"></div>
+      <div id="result" class="result flash info">לחץ "הפעל מצלמה"</div>
+    </div>
+    <div class="stack">
+      <button id="start">📷 הפעל מצלמה</button>
+      <div class="mini">
+        <canvas id="motion" width="400" height="400"></canvas>
+        <p>מה שהסורק בונה מהתנועה: שחור = זז למעלה, לבן = זז למטה. מלא את המסגרת בריבוע הנקודות והחזק יציב שנייה-שתיים.</p>
+      </div>
+      <div class="status mono" id="info"></div>
+    </div>
+  </main>
+  <script src="/vendor/jsQR.js"></script>
+  <script type="module" src="/js/scan.js"></script>
+</body>
+</html>
