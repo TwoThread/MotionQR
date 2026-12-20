@@ -1,3 +1,4 @@
+import { drawFlow } from "./flow-art.js";
 import { drawMesh } from "./mesh.js";
 import { CELLS, LANE_RADII, RIM, INNER, RIM_WIDTH, PHASE_MS, COUNT } from "./format.js";
 
@@ -86,15 +87,15 @@ function monogram(g, initials) {
 export function draw(g, frames, design, seconds, t = seconds * design.speed) {
   const { ink, accent, shape, motion } = design;
 
+  if (shape === "Drift") return drawFlow(g, design, frames, seconds, t);
+
   // Keep the optical clock independent of the decorative speed control.
   const tick = seconds * 1000 / PHASE_MS;
   const phase = Math.floor(tick) % COUNT;
   const blend = Math.min(1, (tick % 1) / (shape === "Mesh" ? 0.18 : 0.38));
   const fade = blend * blend * (3 - 2 * blend);
-  if (shape === "Mesh" || shape === "Drift") {
-    const signal = shape === "Drift" ? { frames, seconds }
-      : { previous: frames[(phase + COUNT - 1) % COUNT], current: frames[phase], fade };
-    drawMesh(g, design, t, signal);
+  if (shape === "Mesh") {
+    drawMesh(g, design, t, frames[(phase + COUNT - 1) % COUNT], frames[phase], fade);
     return;
   }
   const previous = frames[(phase + COUNT - 1) % COUNT];

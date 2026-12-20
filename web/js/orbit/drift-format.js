@@ -1,6 +1,6 @@
 import { crc } from "./crc.js";
 
-export const PATTERNS_PER_SECOND = 6;
+export const PATTERNS_PER_SECOND = 8;
 const GROUP_MASK = 0x7ff;
 const CHECK_MASK = 0x3ffff;
 

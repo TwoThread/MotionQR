@@ -5,6 +5,8 @@ import { Reader } from "./format.js";
 import { readMesh } from "./mesh-reader.js";
 import { readPhase } from "./reader.js";
 import { readDrift, cameraDrift } from "./drift.js";
+import { locateFlow } from "./flow-pose.js";
+import { readFlow } from "./flow-reader.js";
 
 export class OpticalReader {
   reader = new Reader();
@@ -15,48 +17,66 @@ export class OpticalReader {
 
   push(pixels, n, now, { preview, camera = false } = {}) {
     const gray = grayscale(pixels);
-    // Integrate enough travel to measure even at 60 fps. Keep sampling
-    // every frame so a dropped frame doesn't reset the acquisition.
-    this.history = this.history.filter(item => now - item.now <= 110 && item.gray.length === gray.length);
-    const adjacent = this.history.at(-1);
-    let previous = adjacent;
-    if (this.reader.total !== 8 || now - this.detected > 450) {
-      for (const item of this.history) {
-        if (Math.abs(now - item.now - 66) < Math.abs(now - previous.now - 66)) previous = item;
-      }
-    }
-    this.history.push({ gray, now });
-    const prev = previous?.gray;
+    const locked = now - this.detected < 450;
     const group = this.kind === "Drift" && now - this.detected < 800 ? this.reader.group : undefined;
-    let phase = null;
-    if (preview === "Mesh") phase = readMesh(pixels, n);
-    else if (preview === "Drift") phase = readDrift(prev, gray, n, 1, 0, group);
-    else if (preview) phase = readPhase(gray, n);
-    else {
-      const locked = now - this.detected < 450;
-      if (!locked || this.kind === "Mesh") phase = readMesh(pixels, n);
-      if (!phase && (!locked || this.kind === "Drift")) {
-        phase = readDrift(prev, gray, n, 1, 0, group);
-        if (!phase && camera) phase = cameraDrift(prev, gray, n, group, this.tracking);
-        // Legacy Drift needs adjacent images. At 20 fps a longer
-        // baseline can also distinguish a small code in a soft capture.
-        const alternate = adjacent !== previous ? adjacent : this.history[0];
-        if (!phase && alternate !== previous && alternate.gray !== gray) {
-          if (adjacent !== previous) phase = readDrift(alternate.gray, gray, n, 1, 0, group);
-          if (!phase && camera && (!locked || now - this.detected > 115)) {
-            phase = cameraDrift(alternate.gray, gray, n, group, this.tracking);
-          }
+    const search = preview === "Drift" || (!preview && (!locked || this.flow));
+    const pose = search ? locateFlow(gray, n) : null;
+    this.pose = pose;
+    const current = { gray, now, pose };
+    this.history = this.history.filter(item => now - item.now <= 110 && item.gray.length === gray.length);
+    let phase = pose ? readFlow(this.history, current, n, group) : null;
+    this.history.push(current);
+
+    // Once a motion packet validates, skip the other formats while
+    // tracking. A lost target automatically releases the lock.
+    if (phase) this.target = pose;
+    else if (preview === "Drift" || (this.flow && locked)) {
+      this.target = locked ? pose : null;
+      return null;
+    } else {
+      this.target = null;
+      if (preview === "Mesh") phase = readMesh(pixels, n);
+      else if (preview) phase = readPhase(gray, n);
+      else {
+        if (pose && (this.history.length === 1 || now - this.lastRing < 85)) return null;
+        if (!locked || this.kind === "Mesh") phase = readMesh(pixels, n);
+        if (!phase && (!locked || this.kind === "Drift")) {
+          phase = this.legacyDrift(gray, n, now, group, camera, locked);
         }
-      }
-      if (!phase && ((locked && this.kind === "Ring") || (!locked && now - this.lastRing > 100))) {
-        this.lastRing = now;
-        phase = readPhase(gray, n);
+        if (!phase && ((locked && this.kind === "Ring") || (!locked && now - this.lastRing > 100))) {
+          this.lastRing = now;
+          phase = readPhase(gray, n);
+        }
       }
     }
     if (!phase) return null;
+    this.flow = !!phase.flow;
     this.detected = now;
     this.kind = phase.drift ? "Drift" : phase.mesh ? "Mesh" : "Ring";
     const key = this.reader.push(phase, now);
     return { key, count: key ? phase.total : this.reader.parts.size, total: phase.total, kind: this.kind };
+  }
+
+  // Older recordings moved horizontal patches. Preserve their sampling
+  // interval and separate camera alignment search.
+  legacyDrift(gray, n, now, group, camera, locked) {
+    const adjacent = this.history.at(-2);
+    if (!adjacent) return null;
+    let previous = adjacent;
+    if (!locked || this.reader.total !== 8) {
+      for (const item of this.history) {
+        if (item.gray !== gray && Math.abs(now - item.now - 66) < Math.abs(now - previous.now - 66)) previous = item;
+      }
+    }
+    let phase = readDrift(previous.gray, gray, n, 1, 0, group);
+    if (!phase && camera) phase = cameraDrift(previous.gray, gray, n, group, this.tracking);
+    const alternate = adjacent !== previous ? adjacent : this.history[0];
+    if (!phase && alternate !== previous) {
+      if (adjacent !== previous) phase = readDrift(alternate.gray, gray, n, 1, 0, group);
+      if (!phase && camera && (!locked || now - this.detected > 115)) {
+        phase = cameraDrift(alternate.gray, gray, n, group, this.tracking);
+      }
+    }
+    return phase;
   }
 }

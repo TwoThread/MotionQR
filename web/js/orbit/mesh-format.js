@@ -11,31 +11,12 @@ export const SITES = Array.from({ length: 64 }, (_, i) => {
 });
 
 export function siteIndex(x, y) {
-  return sampleField(x, y, null);
-}
-
-export function sampleField(x, y, offsets) {
   const d = x * x - y * y;
   const root = Math.SQRT2;
   const u = (Math.sqrt(2 + d + 2 * root * x) - Math.sqrt(2 + d - 2 * root * x)) / 2;
   const v = (Math.sqrt(2 - d + 2 * root * y) - Math.sqrt(2 - d - 2 * root * y)) / 2;
-  if (offsets) {
-    // Blend at patch edges as the surface rotates across the sampling
-    // field. The reader measures only the middle of each patch.
-    const a = Math.max(0, Math.min(7, 3.5 + u * WIDTH));
-    const b = Math.max(0, Math.min(7, 3.5 + v * WIDTH));
-    const col = Math.min(6, Math.floor(a)), row = Math.min(6, Math.floor(b));
-    const i = row * 8 + col, fx = blend(a - col), fy = blend(b - row);
-    return (offsets[i] * (1 - fx) + offsets[i + 1] * fx) * (1 - fy)
-      + (offsets[i + 8] * (1 - fx) + offsets[i + 9] * fx) * fy;
-  }
   const index = q => Math.max(0, Math.min(7, Math.floor(4 + q * WIDTH)));
   return index(u) + 8 * index(v);
-}
-
-function blend(t) {
-  const u = Math.min(1, Math.max(0, (t - 0.3) / 0.4));
-  return u * u * (3 - 2 * u);
 }
 
 // Each phase carries two ID bytes, a shared 24-bit group and a 21-bit check.

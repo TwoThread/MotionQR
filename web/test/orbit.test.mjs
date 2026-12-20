@@ -1,5 +1,6 @@
+import { OrbitCamera } from "../js/orbit/camera.js";
 import { grayscale } from "../js/common.js";
-import { driftPhases, parseDrift } from "../js/orbit/drift-format.js";
+import { driftPhases, parseDrift, PATTERNS_PER_SECOND } from "../js/orbit/drift-format.js";
 import { travel } from "../js/orbit/travel.js";
 import { OpticalReader } from "../js/orbit/optical.js";
 import { readDrift } from "../js/orbit/drift.js";
@@ -44,6 +45,14 @@ test("rejects corrupt cells, mixed IDs, duplicate and stale phases", () => {
 });
 
 const size = 480;
+function particleCanvas(width) {
+  return {
+    canvas: { width },
+    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
+    putImageData(image) { this.pixels = image.data; }
+  };
+}
+
 function render(bits, legacy = false) {
   const gray = new Uint8Array(size ** 2).fill(20);
   function spot(x, y, r, color) {
@@ -123,11 +132,7 @@ test("all four lanes change every phase and tolerate independent rotation", () =
 test("reads the particle pixels alone, across speeds and folds, in eight phases", () => {
   // Intentionally expose no path, text, or image drawing API. The scanner
   // only sees the colored surface written by the particle renderer.
-  const g = {
-    canvas: { width: size },
-    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
-    putImageData(image) { this.pixels = image.data; }
-  };
+  const g = particleCanvas(size);
   for (const [motion, speed] of [["Orbit", 1], ["Wave", 1.6], ["Bloom", 0.6]]) {
     const reader = new Reader();
     for (let i = 0; i < 8; i++) {
@@ -186,23 +191,19 @@ test("Drift positions and velocities are continuous through every turn and loop"
     travel(frames, seconds, out);
     return out;
   };
-  assert.deepEqual(at(0), at(2));
+  assert.deepEqual(at(0), at(12 / PATTERNS_PER_SECOND));
   for (let i = 1; i <= 12; i++) {
-    const t = i / 6;
+    const t = i / PATTERNS_PER_SECOND;
     const left = at(t - 0.001), mid = at(t), right = at(t + 0.001);
     for (let j = 0; j < 64; j++) {
-      assert.ok(Math.abs(right[j] - left[j]) < 0.067);
+      assert.ok(Math.abs(right[j] - left[j]) < 0.089);
       assert.ok(Math.abs(left[j] + right[j] - 2 * mid[j]) < 0.001);
     }
   }
 });
 
 test("Drift scans grayscale motion at 20–60 fps with dropped frames, never a still", () => {
-  const g = {
-    canvas: { width: size },
-    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
-    putImageData(image) { this.pixels = image.data; }
-  };
+  const g = particleCanvas(size);
   const frames = driftPhases(id);
   for (const fps of [20, 24, 25, 30, 50, 60]) {
     const reader = new OpticalReader();
@@ -225,11 +226,7 @@ test("Drift scans grayscale motion at 20–60 fps with dropped frames, never a s
 
 test("Drift finds a moving, off-centre display without a contrasting border", () => {
   const side = 384;
-  const g = {
-    canvas: { width: side },
-    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
-    putImageData(image) { this.pixels = image.data; }
-  };
+  const g = particleCanvas(side);
   const reader = new OpticalReader(), frames = driftPhases(id);
   const pixels = new Uint8ClampedArray(4 * size * size);
   let result;
@@ -249,13 +246,74 @@ test("Drift finds a moving, off-centre display without a contrasting border", ()
   assert.equal(result?.key, id);
 });
 
+test("Drift tracks a small, tilted, off-center logo at 20 fps", () => {
+  const g = particleCanvas(size);
+  const frames = driftPhases(id), reader = new OpticalReader();
+  const pixels = new Uint8ClampedArray(4 * size * size);
+  let result, tracked = false;
+  for (let i = 0; i < 20; i++) {
+    const t = i / 20;
+    draw(g, frames, { ...DEFAULT, shape: "Drift" }, 1.33 + t);
+    const gray = grayscale(g.pixels);
+    const cx = Math.round(316 + 5 * Math.sin(4 * t)), cy = Math.round(159 + 4 * Math.cos(3 * t));
+    const angle = 0.28 + t * 0.06, c = Math.cos(angle), s = Math.sin(angle);
+    pixels.fill(0);
+    // Project the artwork into a 200 px tilted square. Box filter
+    // the grayscale capture to approximate a soft camera at a distance.
+    for (let y = -125; y <= 125; y++) for (let x = -125; x <= 125; x++) {
+      const u = Math.round(size / 2 + (c * x + s * y) * size / 200);
+      const v = Math.round(size / 2 + (c * y - s * x) * size / 184);
+      if (u < 1 || v < 1 || u >= size - 1 || v >= size - 1) continue;
+      const k = u + v * size, j = 4 * (cx + x + (cy + y) * size);
+      const value = (gray[k] + gray[k + 1] + gray[k - 1] + gray[k + size] + gray[k - size]) / 5;
+      pixels[j] = pixels[j + 1] = pixels[j + 2] = value;
+      pixels[j + 3] = 255;
+    }
+    result = reader.push(pixels, size, i * 50, { camera: true });
+    if (reader.target) {
+      tracked = true;
+      assert.ok(Math.hypot(reader.target.x - cx, reader.target.y - cy) < 8);
+    }
+    if (result?.key) break;
+  }
+  assert.ok(tracked);
+  assert.equal(result?.key, id);
+});
+
+test("camera samples a small target at native resolution and releases a lost crop", () => {
+  const camera = new OrbitCamera(), crops = [];
+  const video = { videoWidth: 720, videoHeight: 1280 };
+  const scratch = {
+    getContext: () => ({
+      drawImage(_, x, y, w) { crops.push([x, y, w]); },
+      getImageData() { return { data: new Uint8ClampedArray(4 * size * size) }; }
+    })
+  };
+  const poses = [{ x: 320, y: 160, r: 50 }, { x: 240, y: 240, r: 75 }, null];
+  camera.optics.push = function () { this.pose = this.target = poses.shift(); };
+  camera.sample(video, scratch, 0);
+  camera.sample(video, scratch, 50);
+  assert.ok(Math.abs(crops[1][2] - 480) < 1e-6);
+  assert.ok(Math.abs(camera.target.x - 320) < 1e-6);
+  assert.ok(Math.abs(camera.target.y - 160) < 1e-6);
+  assert.equal(camera.target.r, 50);
+  camera.sample(video, scratch, 100);
+  assert.equal(camera.region, null);
+});
+
+test("Drift needs temporal changes even when the outline is recognizable", () => {
+  const g = particleCanvas(size);
+  const reader = new OpticalReader();
+  draw(g, driftPhases(id), { ...DEFAULT, shape: "Drift" }, 0.5);
+  for (let i = 0; i < 12; i++) {
+    assert.equal(reader.push(g.pixels, size, i * 50, { camera: true }), null);
+  }
+  assert.ok(reader.history.at(-1).pose);
+});
+
 test("Mesh stays readable when a dark page surrounds the display in a phone frame", () => {
   const side = 352;
-  const g = {
-    canvas: { width: side },
-    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
-    putImageData(image) { this.pixels = image.data; }
-  };
+  const g = particleCanvas(side);
   const reader = new Reader(), screen = new Uint8ClampedArray(size * size * 4);
   for (let p = 0; p < screen.length; p += 4) screen.set([20, 25, 42, 255], p);
   for (let i = 0; i < 8; i++) {

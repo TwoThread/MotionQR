@@ -67,7 +67,11 @@ dialog label, dialog p { margin-top: 12px; }
   nav button { padding-inline: 8px; }
 }
 .artwork { position: relative; }
-#guide { position: absolute; inset: 10%; border: 1px dashed #b2fde0bb; border-radius: 12px; box-shadow: 0 0 0 100vmax #0004; pointer-events: none; }
+#guide { position: absolute; inset: 10%; border: 1px dashed #b2fde088; border-radius: 12px; pointer-events: none; }
+#guide.tracking { border: 2px solid var(--mint); border-radius: 50%; box-shadow: 0 0 0 100vmax #0003; }
+@media (prefers-reduced-motion: no-preference) {
+  #guide { transition: transform 100ms ease-out, border-radius 150ms ease; }
+}
 #rate { color: var(--mint); font-size: 13px; margin-bottom: 8px; }
 @media(max-width: 435px) {
   #shape { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }

@@ -1,3 +1,4 @@
+import { OrbitCamera } from "./camera.js";
 import { driftPhases } from "./drift-format.js";
 import { meshPhases } from "./mesh-format.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
@@ -50,7 +51,7 @@ function repaint() {
 function sync() {
   $("custom").hidden = isParticle(design.shape);
   $("description").textContent = design.shape === "Drift"
-    ? "Drift reads motion in grayscale. Any four of six patterns reveal the code. Use a camera at 20 fps or faster."
+    ? "Your ID shapes the motion of the whole surface. Keep the animation playing to scan it."
     : design.shape === "Mesh"
     ? "The moving dots carry eight patterns in 0.8 seconds. Keep the colors intact when sharing."
     : "Four moving rings carry eight patterns in 0.8 seconds.";
@@ -194,11 +195,20 @@ function sample(now) {
   const source = session.preview ? art : video;
   if (source === video && (!video.videoWidth || video.readyState < 2)) return;
   session.start ??= performance.now();
-  const pixels = framePixels(source, scratch, 480);
-  const result = session.optics.push(pixels, 480, now, {
-    preview: session.preview ? design.shape : undefined, camera: session.camera
-  });
+  const result = session.camera ? session.camera.sample(video, scratch, now)
+    : session.optics.push(framePixels(source, scratch, 480), 480, now, {
+      preview: session.preview ? design.shape : undefined
+    });
   if (session.camera) {
+    const guide = $("guide"), target = session.camera.target;
+    if (target) {
+      const x = (target.x - 240) / 384 * 100, y = (target.y - 240) / 384 * 100;
+      guide.style.transform = `translate(${x}%, ${y}%) scale(${target.r * 2.45 / 384})`;
+      guide.classList.add("tracking");
+    } else {
+      guide.style.transform = "";
+      guide.classList.remove("tracking");
+    }
     if (session.fpsAt == null) session.fpsAt = now;
     else session.samples++;
     if (now - session.fpsAt >= 1000) {
@@ -210,7 +220,7 @@ function sample(now) {
     if (!result && now - session.start > 1600 && now - session.optics.detected > 1400 && !session.hint) {
       session.hint = true;
       session.count = 0;
-      say("Hold the phone straight and line up the black square with the guide. Avoid glare.");
+      say("Keep the whole animation in view. If it looks small or blurry, move a little closer.");
     }
   }
   if (!result) return;
@@ -260,7 +270,8 @@ $("test").onclick = () => {
 
 async function start(file) {
   stop();
-  const active = { optics: new OpticalReader(), camera: !file, samples: 0 };
+  const camera = file ? null : new OrbitCamera();
+  const active = { optics: camera?.optics ?? new OpticalReader(), camera, samples: 0 };
   session = active;
   $("camera").textContent = "Stop";
   say("Looking for an Orbit code…");
@@ -275,6 +286,8 @@ async function start(file) {
     }
     art.hidden = true;
     video.hidden = false;
+    $("guide").style.transform = "";
+    $("guide").classList.remove("tracking");
     $("guide").hidden = !active.camera;
     await video.play();
     if (session !== active || !video.requestVideoFrameCallback) return;
