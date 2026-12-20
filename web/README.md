@@ -21,21 +21,33 @@ Open `/orbit` to design an animated personal code and scan it with the Orbit rea
 
 ## Nova code
 
-`/nova` shows the single-use token as a slowly deforming sphere of neon dots,
-and `/nova-scan` reads it with the phone camera (or from a clip filmed with
-the phone). The data is in the dot colours, painted in screen space around
-the sphere's centre: 14 angular sectors by 2 rings, cyan for 0 and violet
-for 1, with one white sector that marks where sector 0 is, so the phone can
-be held at any angle. Sector 1 carries the symbol index and sectors 2-13
-carry 24 data bits. Nova uses a 6-byte token (`/api/token?format=nova`:
-16-bit expiry, 1 random byte, 24-bit HMAC over the full expiry) plus 6
-Reed-Solomon bytes (fixes 3 bad bytes), sent as 4 symbols of 0.45 s whose
-colours glide into each other, so one pass is 1.8 s. The colours avoid the
-channel that would make them turn white when a camera overexposes. The
-reader finds the sphere as the largest bright island that does not touch
-the edge of the view, measures its outline the same way the renderer does
-(`js/nova/shape.js`), averages each symbol over the frames it is shown, and
-redeems `MQ:` + token through the same API.
+`/nova` shows the single-use token as a soft, slowly turning cloud of blue
+particles (`?theme=dark` puts it on black), and `/nova-scan` reads it with
+the phone camera (or from a clip filmed with the phone).
+
+How it carries data. The cloud is split, invisibly, into 3 rings of 16, 32
+and 48 cells. A cell that is a 1 gets about three times as many particles as
+a cell that is a 0. Each cell keeps a fixed number of particles whose fades
+take turns, so a cell's brightness stays steady while every particle moves,
+fades out and is born again somewhere else in its cell. The 96 bits are a
+6-byte token (`/api/token?format=nova`: 16-bit expiry, 1 random byte, 24-bit
+HMAC over the full expiry) plus 6 Reed-Solomon bytes (fixes 3 bad bytes),
+whitened so 1s and 0s mix. A new token melts in as particles finish their
+lives, over about a second.
+
+How it is read (`js/nova/reader.js`). The reader measures "blue-ness"
+(blue minus the mean of red and green) after balancing on the screen's
+white, finds the cloud as the largest such region that does not run off the
+view, and takes its centre, size and tilt from the region's moments. It
+samples the ink around each ring, follows how far the cloud has turned by
+correlating with the running average, and averages the frames in the
+cloud's own frame of reference. The cell grid is not marked, so it tries the
+16 rotations the grid allows and lets Reed-Solomon pick the right one.
+
+Liveness. The cloud turns at 0.3 rad/s. A token only counts after the reader
+has watched the cloud turn at that rate for about half a second, so a photo
+or a screenshot of the cloud is refused. A live video relay is not stopped
+this way, but each token works once and expires after 60 s.
 
 ## Motion styles
 

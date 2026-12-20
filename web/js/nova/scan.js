@@ -10,11 +10,13 @@ const CROP = 0.96; // nearly the whole view, so the code can be read up close (m
 const REPEAT_MS = 4000;
 
 const HINTS = {
-  none: "מחפש קוד… כוון אל הכדור",
-  close: "קרוב מדי: התרחק עד שכל הכדור בתוך העיגול",
-  marker: "לא מוצא את הפס הלבן: נסה להוריד את בהירות המסך",
-  contrast: "הצבעים לא ברורים: נסה להוריד את בהירות המסך או להתקרב",
-  cells: "הכדור קטן מדי: התקרב קצת",
+  none: "מחפש את הענן… כוון אל המסך",
+  close: "קרוב מדי: התרחק עד שכל הענן בתוך העיגול",
+  small: "רחוק מדי: התקרב קצת",
+  shape: "מחפש את הענן… החזק יציב מול המסך",
+  contrast: "הענן לא ברור: נסה להוריד את בהירות המסך או להתקרב",
+  turning: "נקרא! מוודא שהענן חי ומסתובב…",
+  still: "✗ הענן לא זז: נראה כמו תמונה או צילום מסך",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -69,13 +71,6 @@ function drawOverlay(view) {
   overlay.beginPath();
   overlay.arc(x, y, r, 0, Math.PI * 2);
   overlay.stroke();
-  if (view.marker !== undefined) {
-    overlay.strokeStyle = "rgba(255,255,255,0.9)";
-    overlay.beginPath();
-    overlay.moveTo(x, y);
-    overlay.lineTo(x + r * Math.cos(view.marker), y + r * Math.sin(view.marker));
-    overlay.stroke();
-  }
 }
 
 function processFrame() {
@@ -83,14 +78,14 @@ function processFrame() {
   if (!w) return;
   const side = Math.min(w, h) * CROP;
   g.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, N, N);
-  const { view, token } = reader.push(g.getImageData(0, 0, N, N).data, N);
-  const reason = view ? (view.stable ? "ok" : view.reason) : "none";
+  const { view, token, waiting } = reader.push(g.getImageData(0, 0, N, N).data, N, performance.now());
+  const reason = waiting || (view ? (view.stable ? "ok" : view.reason) : "none");
   counts[reason] = (counts[reason] || 0) + 1;
   drawOverlay(view);
   $("meter").style.width = `${Math.round(reader.progress * 100)}%`;
   if (!busy) {
-    if (reader.progress > 0 && (reason === "ok" || reason === "fade")) show(`קורא… ${Math.round(reader.progress * 6)}/6`, "info");
-    else if (HINTS[reason]) show(HINTS[reason], reason === "none" ? "info" : "warn");
+    if (reason === "ok") show("קורא…", "info");
+    else if (HINTS[reason]) show(HINTS[reason], reason === "none" || reason === "turning" ? "info" : "warn");
   }
   if (token) onToken(token);
   fpsN++;
@@ -127,8 +122,9 @@ function loop() {
   }
 }
 
-// Phone cameras pointed at a bright screen tend to clip the colours. Where
-// the browser allows it, turn the exposure down a little.
+// Phone cameras pointed at a bright screen tend to clip it to white, which
+// washes out the paler particles. Where the browser allows it, turn the
+// exposure down a little.
 async function tameExposure(track) {
   try {
     const caps = track.getCapabilities?.() ?? {};

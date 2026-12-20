@@ -1,225 +1,274 @@
-// Nova reader: finds the dot sphere in a camera frame, locates the white
-// marker sector, reads the colour of every cell and accumulates the looping
-// symbols until the Reed-Solomon block decodes.
+// Nova reader: finds the particle cloud in a camera frame, measures how much
+// "ink" each part of it has, follows the cloud as it turns, and averages
+// the frames in the cloud's own frame of reference until the bits decode.
+//
+//  1. Ink: blue-ness, b - (r + g) / 2. The cloud is blue on white (or on
+//     black); paper, walls, skin and screens' white are not, so the cloud
+//     stands out even in a busy room, and exposure only scales it.
+//  2. Outline: blur the ink, keep the connected region around its peak, fill
+//     its holes, and take the region's moments. A disc seen at an angle is
+//     an ellipse, and the moments give its centre, size and tilt directly.
+//  3. Profile: sample the ink around each of the 3 data rings (BINS angles).
+//  4. Turning: correlate the profile with the running average to find how
+//     far the cloud has turned since the first frame, and add the frame to
+//     the average at that angle. The particles twinkle frame to frame, but
+//     the clumps that carry the bits stay, so they build up in the average.
+//  5. Decode: the cell grid is not marked, so try the grid offsets and the
+//     16 rotations it allows; Reed-Solomon tells which one is right.
+//  6. Liveness: the cloud must have turned at the display's rate over the
+//     frames watched. A photo or a screenshot does not turn and is refused.
 
-import { BINS, shape } from "./shape.js";
-import { DATA_BITS, DATA_FIRST, INDEX_CELLS, RINGS, RING_SPLIT, SECTORS, SYMBOLS, decodeBits } from "./codec.js";
+import { BINS, BITS, RINGS, SPIN, SYMMETRY, decodeBits } from "./codec.js";
 
-const PER_SECTOR = BINS / SECTORS;
-const TAU = 2 * Math.PI;
-const DECAY = 0.8; // weight kept by older observations of the same symbol
-const INNER = [0.2, RING_SPLIT - 0.12];
-const OUTER = [RING_SPLIT + 0.12, 0.97];
+const EDGE = 1.05; // where the outline (30% of the peak ink) falls, in cloud radii
+const CUT = 0.3;
+const RADII = [0.2, 0.35, 0.5, 0.65, 0.8]; // where in each ring to sample
+const SHIFT = 8; // bins the cloud may turn between frames
+const LIVE_SPAN = 450; // ms of watching before a token counts
+const LIVE_LOST = 600; // ms without the cloud before starting over
+const WINDOW = 1500; // ms of turning history kept
+const BIN_RAD = (2 * Math.PI) / BINS;
+
+/** Separable box blur with radius r (edges clamped). */
+function boxBlur(src, n, r, out = new Float32Array(src.length)) {
+  const tmp = new Float32Array(src.length);
+  const k = 1 / (2 * r + 1);
+  for (let y = 0; y < n; y++) {
+    const row = y * n;
+    let s = 0;
+    for (let i = -r - 1; i < r; i++) s += src[row + Math.min(n - 1, Math.max(0, i))];
+    for (let x = 0; x < n; x++) {
+      s += src[row + Math.min(n - 1, x + r)] - src[row + Math.max(0, x - r - 1)];
+      tmp[row + x] = s * k;
+    }
+  }
+  for (let x = 0; x < n; x++) {
+    let s = 0;
+    for (let i = -r - 1; i < r; i++) s += tmp[Math.min(n - 1, Math.max(0, i)) * n + x];
+    for (let y = 0; y < n; y++) {
+      s += tmp[Math.min(n - 1, y + r) * n + x] - tmp[Math.max(0, y - r - 1) * n + x];
+      out[y * n + x] = s * k;
+    }
+  }
+  return out;
+}
+
+function percentiles(a, ps) {
+  const sample = [];
+  for (let i = 0; i < a.length; i += 3) sample.push(a[i]);
+  sample.sort((x, y) => x - y);
+  return ps.map((p) => sample[Math.min(sample.length - 1, Math.floor(p * sample.length))]);
+}
+
+/** Flood fill from `seed` over pixels where `ok(i)` holds; returns a 0/1 mask. */
+function flood(n, seeds, ok) {
+  const mask = new Uint8Array(n * n);
+  const stack = [];
+  for (const s of seeds) if (ok(s) && !mask[s]) (mask[s] = 1), stack.push(s);
+  while (stack.length) {
+    const i = stack.pop();
+    const x = i % n;
+    for (const j of [i - n, i + n, x > 0 ? i - 1 : -1, x < n - 1 ? i + 1 : -1]) {
+      if (j >= 0 && j < n * n && !mask[j] && ok(j)) {
+        mask[j] = 1;
+        stack.push(j);
+      }
+    }
+  }
+  return mask;
+}
 
 /**
- * Measure one RGBA frame (n x n). Returns null when no code is in view,
- * {stable: false} during a colour change, or {symbol, soft, confidence}.
+ * Find the cloud in one RGBA frame (n x n). Returns null when there is no
+ * cloud, {reason} when it cannot be read yet, or {profile, cx, cy, radius}.
+ * profile holds RINGS.length rows of BINS ink samples, in screen angles.
  */
 export function analyze(rgba, n) {
-  const px = n * n;
-  // Brightness and the level that separates dots from the background.
-  const lum = new Uint8Array(px);
-  const hist = new Uint32Array(256);
-  for (let i = 0, o = 0; i < px; i++, o += 4) {
-    const m = Math.max(rgba[o], rgba[o + 1], rgba[o + 2]);
-    lum[i] = m;
-    hist[m]++;
+  // White balance on the screen's white (the brightest, nearly grey
+  // pixels), so a warm or cool cast does not tint the whole screen blue or
+  // yellow. A dark-themed cloud's brightest pixels are blue, and are left be.
+  const lum = [];
+  for (let p = 0; p < rgba.length; p += 4 * 7) lum.push(Math.min(rgba[p], rgba[p + 1], rgba[p + 2]));
+  lum.sort((a, b) => a - b);
+  const bright = lum[Math.floor(lum.length * 0.98)];
+  const white = [0, 0, 0];
+  let wn = 0;
+  for (let p = 0; p < rgba.length; p += 4 * 3) {
+    if (Math.min(rgba[p], rgba[p + 1], rgba[p + 2]) >= bright) (white[0] += rgba[p]), (white[1] += rgba[p + 1]), (white[2] += rgba[p + 2]), wn++;
   }
-  let acc = 0;
-  let p99 = 255;
-  for (let v = 255; v >= 0; v--) {
-    acc += hist[v];
-    if (acc >= px * 0.0025) { // the brightest 0.25%: a far-away code covers little of the view
-      p99 = v;
-      break;
-    }
-  }
-  // Background: the 5th percentile, which is the screen's black around and
-  // between the dots (or a dark room).
-  let bg = 0;
-  for (let v = 0, c = 0; v < 256; v++) {
-    c += hist[v];
-    if (c >= px * 0.05) {
-      bg = v;
-      break;
-    }
-  }
-  if (p99 < bg + 40) return null;
-  const cut = bg + Math.max(15, (p99 - bg) * 0.2);
-  // The outline uses a blurred mask with a low cut, so that it covers every
-  // dot rather than only the brightest clusters.
-  const blurred = new Uint8Array(px);
-  for (let y = 1; y < n - 1; y++) {
-    for (let x = 1; x < n - 1; x++) {
-      const i = y * n + x;
-      blurred[i] = (lum[i - n - 1] + lum[i - n] + lum[i - n + 1] + lum[i - 1] + lum[i] + lum[i + 1] + lum[i + n - 1] + lum[i + n] + lum[i + n + 1]) / 9;
-    }
-  }
-  const edgeCut = bg + Math.max(12, (p99 - bg) * 0.12);
-
-  // The sphere is the largest bright island near the middle of the view that
-  // does not touch the edge. The screen's black border separates it from a
-  // lit room, lamps or windows, which form other islands and are ignored.
-  const label = new Int32Array(px).fill(-1);
-  const queue = new Int32Array(px);
-  let bestLabel = -1, bestSize = 0, closeSize = 0;
-  for (let i = 0, id = 0; i < px; i++) {
-    if (label[i] >= 0 || blurred[i] < edgeCut) continue;
-    let end = 1, sx = 0, sy = 0, edge = false, middle = 0;
-    queue[0] = i;
-    label[i] = id;
-    for (let j = 0; j < end; j++) {
-      const p = queue[j];
-      const x = p % n, y = (p / n) | 0;
-      sx += x;
-      sy += y;
-      if (x <= 1 || y <= 1 || x >= n - 2 || y >= n - 2) edge = true;
-      if (Math.hypot(x - n / 2, y - n / 2) < n * 0.1) middle++;
-      if (x > 0 && label[p - 1] < 0 && blurred[p - 1] >= edgeCut) (label[p - 1] = id), (queue[end++] = p - 1);
-      if (x < n - 1 && label[p + 1] < 0 && blurred[p + 1] >= edgeCut) (label[p + 1] = id), (queue[end++] = p + 1);
-      if (y > 0 && label[p - n] < 0 && blurred[p - n] >= edgeCut) (label[p - n] = id), (queue[end++] = p - n);
-      if (y < n - 1 && label[p + n] < 0 && blurred[p + n] >= edgeCut) (label[p + n] = id), (queue[end++] = p + n);
-    }
-    const mx = sx / end / n - 0.5, my = sy / end / n - 0.5;
-    // Covers the middle of the view and runs off its edge (a lit room around
-    // the screen runs off the edge too, but leaves the middle dark).
-    if (edge && middle > Math.PI * (n * 0.1) ** 2 * 0.5) closeSize = Math.max(closeSize, end);
-    if (!edge && end > bestSize && Math.hypot(mx, my) < 0.35) {
-      bestSize = end;
-      bestLabel = id;
-    }
+  let gr = 1, gg = 1, gb = 1;
+  if (wn && bright > 60 && Math.max(...white) < 1.6 * Math.min(...white)) [gr, gg, gb] = white.map((w) => Math.max(...white) / Math.max(1, w));
+  const ink = new Float32Array(n * n);
+  for (let i = 0, p = 0; i < ink.length; i++, p += 4) ink[i] = gb * rgba[p + 2] - (gr * rgba[p] + gg * rgba[p + 1]) / 2;
+  const soft = boxBlur(ink, n, Math.max(2, Math.round(n / 80)));
+  // Bright-region candidates: the screen's white (and black, for the dark
+  // theme) has no blue-ness, so anything clearly above zero is ink. Pick the
+  // largest region that does not run off the frame (a blue wall or window
+  // usually does), then set the outline's cut from that region's own ink.
+  const [top] = percentiles(soft, [0.995]);
+  if (top < 5) return null;
+  const FLOOR = Math.max(3, 0.15 * top);
+  const label = new Int32Array(n * n);
+  let best = null;
+  for (let i = 0, id = 0; i < n * n; i++) {
+    if (label[i] || soft[i] <= FLOOR) continue;
     id++;
-  }
-  // A big island in the middle that runs off the view: the phone is too close.
-  if (closeSize > Math.max(bestSize, px * 0.15)) return { stable: false, reason: "close" };
-  if (bestLabel < 0) return null;
-  const xs = new Float32Array(px);
-  const ys = new Float32Array(px);
-  let count = 0;
-  for (let i = 0; i < px; i++) {
-    if (label[i] !== bestLabel) continue;
-    xs[count] = i % n;
-    ys[count++] = (i / n) | 0;
-  }
-  if (count < 200) return null;
-  const { cx, cy, sil } = shape(xs, ys, count);
-  const meanR = sil.reduce((p, q) => p + q, 0) / BINS;
-  if (meanR < 9) return null; // too few pixels to read 24 cells
-  const dist = new Float32Array(px);
-  const bin = new Int16Array(px).fill(-1);
-  for (let i = 0; i < px; i++) {
-    if (lum[i] < cut) continue;
-    const dx = (i % n) - cx, dy = ((i / n) | 0) - cy;
-    bin[i] = Math.floor(((Math.atan2(dy, dx) / TAU) + 1) * BINS) % BINS;
-    dist[i] = Math.hypot(dx, dy);
-  }
-
-  // Whiteness (how grey a colour is) and hue per angular bin.
-  const white = new Float32Array(BINS);
-  const wsum = new Float32Array(BINS);
-  const rho = new Float32Array(px);
-  for (let i = 0, o = 0; i < px; i++, o += 4) {
-    const b = bin[i];
-    if (b < 0) continue;
-    rho[i] = dist[i] / Math.max(1, sil[b]);
-    if (rho[i] < INNER[0] || rho[i] > OUTER[1]) continue;
-    const r = Math.max(0, rgba[o] - bg), g = Math.max(0, rgba[o + 1] - bg), bl = Math.max(0, rgba[o + 2] - bg);
-    const w = lum[i] - bg;
-    white[b] += (w * Math.min(r, g, bl)) / Math.max(1, Math.max(r, g, bl));
-    wsum[b] += w;
-  }
-  // Marker = the sector-wide window with the most white.
-  let best = -1, bestAt = 0;
-  const score = new Float32Array(BINS);
-  for (let b = 0; b < BINS; b++) {
-    let s = 0, w = 0;
-    for (let k = 0; k < PER_SECTOR; k++) {
-      const j = (b + k) % BINS;
-      s += white[j];
-      w += wsum[j];
+    const stack = [i];
+    label[i] = id;
+    let area = 0, edge = 0, top = i;
+    while (stack.length) {
+      const j = stack.pop();
+      area++;
+      const x = j % n;
+      if (x === 0 || x === n - 1 || j < n || j >= n * (n - 1)) edge++;
+      if (soft[j] > soft[top]) top = j;
+      for (const k of [j - n, j + n, x > 0 ? j - 1 : -1, x < n - 1 ? j + 1 : -1]) {
+        if (k >= 0 && k < n * n && !label[k] && soft[k] > FLOOR) (label[k] = id), stack.push(k);
+      }
     }
-    score[b] = w ? s / w : 0;
-    if (score[b] > best) {
-      best = score[b];
-      bestAt = b;
+    const score = area * (edge > Math.sqrt(area) * 0.6 ? 0.15 : 1);
+    if (!best || score > best.score) best = { score, id, top };
+  }
+  if (!best) return null;
+  const inside = [];
+  for (let i = 0; i < n * n; i += 2) if (label[i] === best.id) inside.push(soft[i]);
+  inside.sort((x, y) => x - y);
+  const peak = inside[Math.floor(inside.length * 0.97)];
+  if (peak < 5) return null;
+  const bg = 0;
+  const cut = CUT * peak;
+  const seed = best.top;
+  const blob = flood(n, [seed], (i) => soft[i] > cut);
+  // Fill holes: everything not reachable from the border outside the blob.
+  const border = [];
+  for (let i = 0; i < n; i++) border.push(i, (n - 1) * n + i, i * n, i * n + n - 1);
+  const outside = flood(n, border, (i) => !blob[i]);
+  let m = 0, sx = 0, sy = 0, edge = 0;
+  for (let i = 0; i < n * n; i++) {
+    if (outside[i]) continue;
+    const x = i % n, y = (i - x) / n;
+    m++;
+    sx += x;
+    sy += y;
+    if (x === 0 || y === 0 || x === n - 1 || y === n - 1) edge++;
+  }
+  if (m < 40) return null;
+  const cx = sx / m, cy = sy / m;
+  const roughR = Math.sqrt(m / Math.PI) / EDGE;
+  if (edge > n * 0.15) return { reason: "close", cx, cy, radius: roughR };
+  if (roughR < n * 0.07) return { reason: "small", cx, cy, radius: roughR };
+  let sxx = 0, sxy = 0, syy = 0;
+  for (let i = 0; i < n * n; i++) {
+    if (outside[i]) continue;
+    const x = i % n - cx, y = (i - (i % n)) / n - cy;
+    sxx += x * x;
+    sxy += x * y;
+    syy += y * y;
+  }
+  sxx /= m;
+  sxy /= m;
+  syy /= m;
+  // Square root of the covariance: maps the unit circle onto the outline
+  // (a uniform disc of radius a has variance a^2 / 4 along each axis).
+  const tr = sxx + syy, det = sxx * syy - sxy * sxy;
+  const l1 = tr / 2 + Math.sqrt(Math.max(0, (tr * tr) / 4 - det)), l2 = tr / 2 - Math.sqrt(Math.max(0, (tr * tr) / 4 - det));
+  if (l2 <= 0 || l2 / l1 < 0.2) return { reason: "shape", cx, cy, radius: roughR };
+  const sq = Math.sqrt(det);
+  const st = Math.sqrt(tr + 2 * sq);
+  const k = 2 / EDGE / st;
+  const M = [(sxx + sq) * k, sxy * k, sxy * k, (syy + sq) * k]; // cloud units -> pixels
+  const radius = Math.sqrt(M[0] * M[3] - M[1] * M[2]);
+
+  const fine = boxBlur(ink, n, Math.max(1, Math.round(radius * 0.03)));
+  const at = (x, y) => {
+    const x0 = Math.floor(x), y0 = Math.floor(y);
+    if (x0 < 0 || y0 < 0 || x0 >= n - 1 || y0 >= n - 1) return bg;
+    const fx = x - x0, fy = y - y0, i = y0 * n + x0;
+    return (fine[i] * (1 - fx) + fine[i + 1] * fx) * (1 - fy) + (fine[i + n] * (1 - fx) + fine[i + n + 1] * fx) * fy;
+  };
+  const profile = RINGS.map(({ r0, r1 }) => {
+    const row = new Float32Array(BINS);
+    for (let b = 0; b < BINS; b++) {
+      const a = (b + 0.5) * BIN_RAD, c = Math.cos(a), s = Math.sin(a);
+      let v = 0;
+      for (const f of RADII) {
+        const r = r0 + (r1 - r0) * f;
+        v += at(cx + (M[0] * c + M[1] * s) * r, cy + (M[2] * c + M[3] * s) * r);
+      }
+      row[b] = v / RADII.length;
+    }
+    return row;
+  });
+  // Normalise each ring (exposure and the fall-off towards the rim cancel).
+  let spread = 0;
+  for (const row of profile) {
+    let mean = 0, sd = 0;
+    for (const v of row) mean += v / BINS;
+    for (const v of row) sd += (v - mean) ** 2;
+    sd = Math.sqrt(sd / BINS);
+    spread += sd / RINGS.length;
+    for (let b = 0; b < BINS; b++) row[b] = sd > 0 ? (row[b] - mean) / sd : 0;
+  }
+  if (spread < 0.04 * (peak - bg)) return { reason: "contrast", cx, cy, radius };
+  return { profile, cx, cy, radius };
+}
+
+/** Value of a circular row at a fractional bin. */
+function lerpRow(row, x) {
+  const f = Math.floor(x), t = x - f;
+  const a = ((f % BINS) + BINS) % BINS;
+  return row[a] * (1 - t) + row[(a + 1) % BINS] * t;
+}
+
+/** Try every grid offset and rotation on an averaged profile; returns {token, errors} or null. */
+export function decodeProfile(rows) {
+  const period = BINS / SYMMETRY;
+  let best = null;
+  for (let off = 0; off < period; off += 0.5) {
+    const vals = [];
+    let score = 0;
+    for (let k = 0; k < RINGS.length; k++) {
+      const n = RINGS[k].cells, w = BINS / n;
+      const ring = new Float32Array(n);
+      for (let j = 0; j < n; j++) {
+        const c = off + (j + 0.5) * w;
+        let v = 0, cnt = 0;
+        for (let x = c - 0.38 * w; x <= c + 0.38 * w; x += 0.5) (v += lerpRow(rows[k], x)), cnt++;
+        ring[j] = v / cnt;
+      }
+      // 2-means threshold, scored by how cleanly the cells split.
+      let lo = Math.min(...ring), hi = Math.max(...ring);
+      for (let it = 0; it < 8; it++) {
+        const mid = (lo + hi) / 2;
+        let a = 0, an = 0, b = 0, bn = 0;
+        for (const v of ring) v < mid ? ((a += v), an++) : ((b += v), bn++);
+        if (!an || !bn) break;
+        lo = a / an;
+        hi = b / bn;
+      }
+      const mid = (lo + hi) / 2;
+      let within = 0;
+      for (const v of ring) within += Math.min((v - lo) ** 2, (v - hi) ** 2);
+      score += ((hi - lo) ** 2 * n) / (within + 1e-6 * n);
+      vals.push(Array.from(ring, (v) => (v > mid ? 1 : 0)));
+    }
+    if (!best || score > best.score) best = { score, vals };
+  }
+  // The grid repeats SYMMETRY times around: try each rotation.
+  let found = null;
+  for (let rot = 0; rot < SYMMETRY; rot++) {
+    const bits = [];
+    for (let k = 0; k < RINGS.length; k++) {
+      const n = RINGS[k].cells, step = n / SYMMETRY;
+      for (let j = 0; j < n; j++) bits.push(best.vals[k][(j + rot * step) % n]);
+    }
+    const got = decodeBits(bits);
+    if (got && got.errors <= 2) {
+      if (found && found.token !== got.token) return null; // ambiguous
+      if (!found || got.errors < found.errors) found = got;
     }
   }
-  // Refine to sub-bin precision with a parabola through the peak.
-  const l = score[(bestAt + BINS - 1) % BINS], r = score[(bestAt + 1) % BINS];
-  const den = l - 2 * best + r;
-  const off = den < 0 ? (0.5 * (l - r)) / den : 0;
-  const markerAngle = ((bestAt + off + PER_SECTOR / 2) / BINS) * TAU;
-
-  // Mean hue per cell from the central part of each sector and ring.
-  const hue = new Float32Array(SECTORS * RINGS);
-  const hw = new Float32Array(SECTORS * RINGS);
-  const whiteCell = new Float32Array(SECTORS);
-  const whiteW = new Float32Array(SECTORS);
-  for (let i = 0, o = 0; i < px; i++, o += 4) {
-    if (bin[i] < 0) continue;
-    const p = rho[i];
-    const ring = p >= INNER[0] && p <= INNER[1] ? 0 : p >= OUTER[0] && p <= OUTER[1] ? 1 : -1;
-    if (ring < 0) continue;
-    const dx = (i % n) - cx, dy = ((i / n) | 0) - cy;
-    let u = ((Math.atan2(dy, dx) - markerAngle) / TAU) * SECTORS;
-    u = ((u % SECTORS) + SECTORS + 0.5) % SECTORS;
-    const s = Math.floor(u);
-    const fr = u - s;
-    if (fr < 0.3 || fr > 0.7) continue; // cell centres only: edges are blended
-    // Remove the background level (glare, sensor black) before comparing colours.
-    const red = Math.max(0, rgba[o] - bg), green = Math.max(0, rgba[o + 1] - bg), blue = Math.max(0, rgba[o + 2] - bg);
-    const w = lum[i] - bg;
-    hue[s * RINGS + ring] += (w * (red - green)) / (red + green + 1);
-    hw[s * RINGS + ring] += w;
-    whiteCell[s] += (w * Math.min(red, green, blue)) / Math.max(1, Math.max(red, green, blue));
-    whiteW[s] += w;
-  }
-  for (let c = 0; c < hue.length; c++) hue[c] = hw[c] > 0 ? hue[c] / hw[c] : NaN;
-
-  // The marker must stand out from every other sector.
-  const markerWhite = whiteCell[0] / Math.max(1, whiteW[0]);
-  let otherWhite = 0;
-  for (let s = 1; s < SECTORS; s++) otherWhite = Math.max(otherWhite, whiteCell[s] / Math.max(1, whiteW[s]));
-  if (markerWhite < otherWhite + 0.08) return { stable: false, cx, cy, radius: meanR, reason: "marker" };
-
-  // Two clusters of hue (cyan / violet): threshold halfway between them.
-  const vals = [];
-  for (let c = RINGS; c < hue.length; c++) if (!Number.isNaN(hue[c])) vals.push(hue[c]);
-  if (vals.length < (SECTORS - 1) * RINGS - 4) return { stable: false, cx, cy, radius: meanR, reason: "cells" };
-  let lo = Math.min(...vals), hi = Math.max(...vals);
-  for (let it = 0; it < 8; it++) {
-    const mid = (lo + hi) / 2;
-    let a = 0, an = 0, b = 0, bn = 0;
-    for (const v of vals) {
-      if (v < mid) (a += v), an++;
-      else (b += v), bn++;
-    }
-    if (!an || !bn) break;
-    lo = a / an;
-    hi = b / bn;
-  }
-  const spread = hi - lo;
-  if (spread < 0.15) return { stable: false, cx, cy, radius: meanR, reason: "contrast" };
-  const mid = (lo + hi) / 2;
-  const soft = (c) => (Number.isNaN(hue[c]) ? 0 : Math.max(-1, Math.min(1, (hue[c] - mid) / (spread / 2))));
-
-  // Index: 2 bits in the sector right after the marker.
-  let confidence = 1;
-  let symbol = 0;
-  for (let c = 0; c < INDEX_CELLS; c++) {
-    const v = soft(RINGS + c);
-    symbol = (symbol << 1) | (v > 0 ? 1 : 0);
-    confidence = Math.min(confidence, Math.abs(v));
-  }
-  const data = new Float32Array(DATA_BITS);
-  for (let k = 0; k < DATA_BITS; k++) {
-    const v = soft(DATA_FIRST * RINGS + k);
-    data[k] = v;
-  }
-  // Data cells weigh themselves by |soft|; only the index decides whether
-  // the frame sits inside a colour change.
-  if (symbol >= SYMBOLS || confidence < 0.45) return { stable: false, cx, cy, radius: meanR, reason: "fade" };
-  return { stable: true, symbol, soft: data, confidence, cx, cy, radius: meanR, marker: markerAngle };
+  return found;
 }
 
 export class NovaReader {
@@ -228,36 +277,96 @@ export class NovaReader {
   }
 
   reset() {
-    this.acc = Array.from({ length: SYMBOLS }, () => new Float32Array(DATA_BITS));
-    this.seen = new Uint16Array(SYMBOLS);
-    this.pending = null;
+    this.avg = null; // averaged profile, in the cloud's own frame
+    this.frames = 0;
+    this.turn = 0; // bins turned since the first frame
+    this.track = []; // [time ms, turn in radians]
+    this.lastSeen = -Infinity;
+    this.token = null;
   }
 
-  /** Symbols seen so far, 0..1. */
+  /** 0..1 for a progress bar: gathering frames, then watching the cloud turn. */
   get progress() {
-    return this.seen.reduce((p, s) => p + (s > 0 ? 1 : 0), 0) / SYMBOLS;
+    const span = this.track.length ? this.track.at(-1)[0] - this.track[0][0] : 0;
+    return Math.min(1, (this.token ? 0.5 : Math.min(0.45, this.frames / 20)) + 0.5 * Math.min(1, span / LIVE_SPAN));
   }
 
-  /** Feed one RGBA frame; returns {view, token} where token is set once decoded. */
-  push(rgba, n) {
+  /**
+   * Has the cloud turned the way a live display turns it? null while there
+   * is not enough history yet. The rate is fitted over the watched window,
+   * so hand shake does not count.
+   */
+  live() {
+    const tr = this.track;
+    if (tr.length < 6 || tr.at(-1)[0] - tr[0][0] < LIVE_SPAN) return null;
+    const fit = (pts) => {
+      const n = pts.length;
+      let st = 0, sa = 0, stt = 0, sta = 0;
+      for (const [t, a] of pts) (st += t), (sa += a), (stt += t * t), (sta += t * a);
+      const slope = (n * sta - st * sa) / (n * stt - st * st);
+      return [slope, (sa - slope * st) / n];
+    };
+    let [slope, icept] = fit(tr);
+    const kept = tr.filter(([t, a]) => Math.abs(a - (slope * t + icept)) < 0.08);
+    if (kept.length >= 6 && kept.length < tr.length) [slope, icept] = fit(kept);
+    const rate = slope * 1000; // rad/s
+    return rate > SPIN * 0.45 && rate < SPIN * 2.2;
+  }
+
+  /** Feed one RGBA frame taken at `now` (ms); returns {view, token, waiting}. */
+  push(rgba, n, now = performance.now()) {
     const view = analyze(rgba, n);
-    if (!view || !view.stable) {
-      this.pending = null;
+    if (!view?.profile) {
+      if (now - this.lastSeen > LIVE_LOST) this.reset();
       return { view, token: null };
     }
-    // Only trust a symbol index that two frames in a row agree on, so a
-    // misread index cannot file a frame's bits under the wrong symbol.
-    const prev = this.pending;
-    this.pending = view;
-    if (!prev || prev.symbol !== view.symbol) return { view, token: null };
-    const a = this.acc[view.symbol];
-    for (let k = 0; k < DATA_BITS; k++) a[k] = a[k] * DECAY + view.soft[k] * view.confidence;
-    this.seen[view.symbol]++;
-    if (this.seen.some((s) => s === 0)) return { view, token: null };
-    const flat = new Uint8Array(SYMBOLS * DATA_BITS);
-    this.acc.forEach((row, s) => row.forEach((v, k) => (flat[s * DATA_BITS + k] = v > 0 ? 1 : 0)));
-    const token = decodeBits(flat);
-    if (token) this.reset();
+    if (now - this.lastSeen > LIVE_LOST) this.reset();
+    this.lastSeen = now;
+    const rows = view.profile;
+
+    if (!this.avg) {
+      this.avg = rows.map((r) => Float32Array.from(r));
+    } else {
+      // How far has the cloud turned? Search near the last angle.
+      const corr = (s) => {
+        let v = 0;
+        for (let k = 0; k < rows.length; k++) for (let b = 0; b < BINS; b += 1) v += this.avg[k][b] * lerpRow(rows[k], b + s);
+        return v / (rows.length * BINS);
+      };
+      const base = Math.round(this.turn);
+      let bestS = base, bestC = -Infinity;
+      const scores = new Map();
+      for (let s = base - SHIFT; s <= base + SHIFT; s++) {
+        const c = corr(s);
+        scores.set(s, c);
+        if (c > bestC) (bestC = c), (bestS = s);
+      }
+      if (bestC < 0.15) return { view, token: null, waiting: this.token ? "turning" : undefined };
+      // Sub-bin peak.
+      const cm = scores.get(bestS - 1) ?? corr(bestS - 1), cp = scores.get(bestS + 1) ?? corr(bestS + 1);
+      const den = cm - 2 * bestC + cp;
+      this.turn = bestS + (den < 0 ? (0.5 * (cm - cp)) / den : 0);
+      const a = Math.max(1 / (this.frames + 1), 0.12);
+      for (let k = 0; k < rows.length; k++) {
+        const avg = this.avg[k];
+        for (let b = 0; b < BINS; b++) avg[b] += a * (lerpRow(rows[k], b + this.turn) - avg[b]);
+      }
+    }
+    this.frames++;
+    this.track.push([now, this.turn * BIN_RAD]);
+    while (this.track.length && now - this.track[0][0] > WINDOW) this.track.shift();
+    view.stable = true;
+
+    if (this.frames >= 3) {
+      const got = decodeProfile(this.avg);
+      if (got) this.token = got.token;
+    }
+    if (!this.token) return { view, token: null };
+    const live = this.live();
+    if (live === null) return { view, token: null, waiting: "turning" };
+    if (!live) return { view, token: null, waiting: "still" };
+    const token = this.token;
+    this.reset();
     return { view, token };
   }
 }

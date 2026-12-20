@@ -1,16 +1,18 @@
-// Nova display: draws the animated code and swaps in a fresh single-use
-// token after every successful scan (or when it expires).
+// Nova display: draws the particle cloud and swaps in a fresh single-use
+// token after every successful scan (or when it expires). ?theme=dark shows
+// the cloud on black.
 
 import qrcode from "../../vendor/qrcode.mjs";
-import { NovaBlob } from "./blob.js";
+import { NovaCloud } from "./cloud.js";
 
 const POLL_MS = 800;
 const $ = (id) => document.getElementById(id);
-const canvas = $("blob");
+const canvas = $("cloud");
 const ctx = canvas.getContext("2d");
-const glow = document.createElement("canvas");
-glow.width = glow.height = canvas.width / 4;
-const blob = new NovaBlob({ size: canvas.width });
+const params = new URLSearchParams(location.search);
+const theme = params.get("theme") === "dark" ? "dark" : "light";
+document.documentElement.classList.toggle("dark", theme === "dark");
+const cloud = new NovaCloud({ size: canvas.width, theme });
 
 let current = null;
 let scans = 0;
@@ -31,7 +33,7 @@ async function newToken(reason) {
     const res = await fetch("/api/token?format=nova", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     current = await res.json();
-    blob.setToken(current.token);
+    cloud.setToken(current.token, clock);
     flash(reason || "הקוד מוכן לסריקה", reason ? "ok" : "info");
   } catch {
     flash("לא הצלחתי לקבל קוד מהשרת, מנסה שוב…", "bad");
@@ -64,10 +66,21 @@ function status() {
 function tick(now) {
   if (!paused) clock += now - last;
   last = now;
-  blob.frame(clock);
-  blob.draw(ctx, glow);
+  cloud.frame(clock);
+  cloud.draw(ctx);
   requestAnimationFrame(tick);
 }
+
+// Light (default) or dark: the cloud is built for one background, so switch
+// by reloading with the other theme (the server hands out a fresh token).
+$("theme").textContent = theme === "dark" ? "מצב בהיר" : "מצב כהה";
+$("theme").addEventListener("click", () => {
+  const next = new URLSearchParams(location.search);
+  if (theme === "dark") next.delete("theme");
+  else next.set("theme", "dark");
+  const q = next.toString();
+  location.search = q ? `?${q}` : "";
+});
 
 $("pause").addEventListener("click", () => {
   paused = !paused;
@@ -75,11 +88,12 @@ $("pause").addEventListener("click", () => {
   $("pause").textContent = paused ? "המשך" : "השהיה";
 });
 
-// Test hook: render a given token at a given time without the API.
-window.novaPreview = (token, t) => {
-  blob.setToken(token);
-  blob.frame(t);
-  blob.draw(ctx, glow);
+// Test hook: render a given token at a given time without the API (`at`:
+// when it replaced the previous token, for the melt from one to the next).
+window.novaPreview = (token, t, at) => {
+  cloud.setToken(token, at);
+  cloud.frame(t);
+  cloud.draw(ctx);
 };
 
 function drawPhoneQr() {
@@ -98,7 +112,7 @@ function drawPhoneQr() {
 }
 drawPhoneQr();
 
-if (!new URLSearchParams(location.search).has("offline")) {
+if (!params.has("offline")) {
   newToken();
   setInterval(poll, POLL_MS);
   setInterval(status, 500);

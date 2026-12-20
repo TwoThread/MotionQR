@@ -1,34 +1,40 @@
-// Nova: an animated dot-sphere code. This module holds the frame layout and
-// the bit coding, and has no DOM or canvas dependencies.
+// Nova: a slowly turning cloud of particles that carries a single-use token,
+// in the spirit of the Apple Watch pairing cloud. This module holds the
+// layout and the bit coding, and has no DOM or canvas dependencies.
 //
-// The sphere is divided, in screen space around its centre, into 14 angular
-// sectors and 2 rings (inner and outer, split at a fixed fraction of the
-// outline radius in that direction). Each of the 28 cells shows cyan (bit 0)
-// or violet (bit 1). The pattern turns freely, so one sector, the marker, is
-// white and tells the reader where sector 0 is.
+// The data is in how densely the particles gather in each region of the
+// cloud. The disc is split into 3 rings of 16, 32 and 48 cells (cells of
+// about the same size); a dense cell is a 1 and a sparse cell is a 0. The
+// cells are not drawn: they only shape the probability of where a particle
+// is born, so the cloud looks like soft clumps. The bits are read from how
+// much "ink" a region has, which survives blur, distance and exposure.
 //
-//   sector 0        marker (white)
-//   sector 1        symbol index, 2 bits (inner ring = high bit)
-//   sectors 2-13    24 data bits (12 sectors x 2 rings)
+// The whole cloud turns slowly. That is part of the look, and it is the
+// liveness check: the reader only accepts a code it has watched turn at
+// this rate, so a photo or a screenshot of the cloud is refused.
 //
-// A 6-byte Nova token plus 6 Reed-Solomon parity bytes (fixes 3 bad bytes)
-// is 96 bits, sent as 4 symbols that loop, so one pass takes 1.8 s. Colours
-// glide from one symbol to the next, so the sphere never flickers. The bits
-// are XORed with a fixed pseudo-random sequence so every symbol shows both
-// colours.
+// 96 bits = a 6-byte token + 6 Reed-Solomon bytes (fixes 3 bad bytes),
+// XORed with a fixed pseudo-random sequence so dense and sparse cells mix.
+// Lengths are in units of the cloud radius.
 
-export const SECTORS = 14;
-export const RINGS = 2;
-export const RING_SPLIT = 0.6; // inner ring is r < 0.6 x outline radius
-export const INDEX_CELLS = 2; // sector 1, both rings
-export const DATA_FIRST = 2;
-export const DATA_BITS = (SECTORS - DATA_FIRST) * RINGS; // 24 per symbol
+export const RINGS = [
+  { r0: 0.16, r1: 0.42, cells: 16 },
+  { r0: 0.42, r1: 0.66, cells: 32 },
+  { r0: 0.66, r1: 0.88, cells: 48 },
+];
+export const RIM = [0.88, 0.97]; // even band around the data
+export const FEATHER = 1.1; // the cloud fades out by this radius
+export const DENSE = 1.0; // relative particle density of a 1 cell
+export const SPARSE = 0.32; // ... of a 0 cell
+export const CORE = 0.95; // ... inside the inner ring
+export const RIM_LEVEL = 0.95; // ... of the rim
+// The cloud turns at this rate (rad/s, clockwise on screen).
+export const SPIN = 0.3;
+export const BINS = 384; // angular resolution of the reader (cells are 24, 12 and 8 bins)
+export const SYMMETRY = 16; // the cell grid repeats every 2*PI/16
 export const TOKEN_BYTES = 6;
 export const PARITY = 6;
-export const SYMBOLS = Math.ceil(((TOKEN_BYTES + PARITY) * 8) / DATA_BITS); // 4
-export const SYMBOL_MS = 450;
-export const FADE = 0.45; // share of each symbol spent gliding from the last one
-export const CYCLE_MS = SYMBOLS * SYMBOL_MS;
+export const BITS = RINGS.reduce((n, r) => n + r.cells, 0); // 96
 export const PREFIX = "MQ:";
 
 // ---------------------------------------------------------------- GF(256)
@@ -156,7 +162,7 @@ export function rsDecode(block) {
 
 // ---------------------------------------------------------------- bits
 const WHITEN = (() => {
-  const out = new Uint8Array(SYMBOLS * DATA_BITS);
+  const out = new Uint8Array(BITS);
   let s = 0x5a;
   for (let i = 0; i < out.length; i++) {
     const bit = ((s >> 6) ^ (s >> 5)) & 1; // x^7 + x^6 + 1
@@ -177,38 +183,44 @@ export function bytesToToken(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** Token string -> SYMBOLS arrays of DATA_BITS bits (0/1). */
-export function encodeSymbols(token) {
+/** Token -> BITS bits, ring by ring from the inside out, cell 0 first. */
+export function encodeBits(token) {
   const block = rsEncode(tokenToBytes(token));
-  const symbols = [];
-  for (let s = 0; s < SYMBOLS; s++) {
-    const bits = new Uint8Array(DATA_BITS);
-    for (let i = 0; i < DATA_BITS; i++) {
-      const k = s * DATA_BITS + i;
-      const bit = k < block.length * 8 ? (block[k >> 3] >> (7 - (k & 7))) & 1 : 0;
-      bits[i] = bit ^ WHITEN[k];
-    }
-    symbols.push(bits);
-  }
-  return symbols;
+  const bits = new Uint8Array(BITS);
+  for (let k = 0; k < BITS; k++) bits[k] = ((block[k >> 3] >> (7 - (k & 7))) & 1) ^ WHITEN[k];
+  return bits;
 }
 
-/** Hard bits (SYMBOLS x DATA_BITS, flattened) -> token string or null. */
-export function decodeBits(flat) {
-  const block = new Uint8Array(TOKEN_BYTES + PARITY);
-  for (let k = 0; k < block.length * 8; k++) if (flat[k] ^ WHITEN[k]) block[k >> 3] |= 1 << (7 - (k & 7));
+/**
+ * BITS hard bits -> {token, errors} (errors = bytes that were corrected), or
+ * null when they cannot be corrected.
+ */
+export function decodeBits(bits) {
+  const block = new Uint8Array(BITS / 8);
+  for (let k = 0; k < BITS; k++) if (bits[k] ^ WHITEN[k]) block[k >> 3] |= 1 << (7 - (k & 7));
   const data = rsDecode(block);
-  return data ? bytesToToken(data) : null;
+  if (!data) return null;
+  const clean = rsEncode(data);
+  let errors = 0;
+  for (let i = 0; i < block.length; i++) if (clean[i] !== block[i]) errors++;
+  return { token: bytesToToken(data), errors };
 }
 
-/** The index cells for a symbol: its 2 bits, high bit first. */
-export function indexBits(symbolIndex) {
-  return [(symbolIndex >> 1) & 1, symbolIndex & 1];
-}
-
-/** What a cell shows for a symbol: "marker", or a bit 0/1. */
-export function cellValue(symbolIndex, bits, sector, ring) {
-  if (sector === 0) return "marker";
-  if (sector < DATA_FIRST) return indexBits(symbolIndex)[(sector - 1) * RINGS + ring];
-  return bits[(sector - DATA_FIRST) * RINGS + ring];
+/** Density level (0..1) of the cloud at radius r, angle a (code frame), before smoothing. */
+export function densityAt(bits, r, a) {
+  if (r < RINGS[0].r0) return CORE;
+  let base = 0;
+  for (const ring of RINGS) {
+    if (r < ring.r1) {
+      const turn = (((a / (2 * Math.PI)) % 1) + 1) % 1;
+      return bits[base + Math.floor(turn * ring.cells)] ? DENSE : SPARSE;
+    }
+    base += ring.cells;
+  }
+  if (r < RIM[1]) return RIM_LEVEL;
+  if (r < FEATHER) {
+    const u = (r - RIM[1]) / (FEATHER - RIM[1]);
+    return RIM_LEVEL * 0.5 * (1 + Math.cos(Math.PI * u));
+  }
+  return 0;
 }
