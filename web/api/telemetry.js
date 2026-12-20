@@ -1,7 +1,7 @@
-// Scanner diagnostics, opt-in (/nova-scan?diag=1). The phone posts timing
+// Scanner diagnostics (/nova-scan; ?diag=0 turns them off). The phone posts timing
 // and detection counters every few seconds while it scans: no images, no
 // tokens, no device identifiers beyond the camera's resolution and frame
-// rate. Reports live in memory only, so they vanish with the instance.
+// rate. Reports live in memory and in the function log.
 //
 //   POST /api/telemetry {session, ...counters} -> {ok}
 //   GET  /api/telemetry                       -> {reports: [...]} (newest last)
@@ -49,7 +49,10 @@ export default async function handler(req, res) {
     if (req.method !== "POST") return send(res, 405, { error: "method" });
     const body = clean(await readBody(req));
     if (!body || typeof body.session !== "string") return send(res, 400, { error: "session" });
-    reports.push({ at: new Date().toISOString(), ...body });
+    const report = { at: new Date().toISOString(), ...body };
+    reports.push(report);
+    // Also in the function log, since memory is per instance.
+    console.log(`nova-telemetry ${JSON.stringify(report)}`);
     while (reports.length > MAX_REPORTS) reports.shift();
     return send(res, 200, { ok: true });
   } catch {

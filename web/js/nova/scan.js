@@ -27,9 +27,10 @@ scratch.width = scratch.height = N;
 const g = scratch.getContext("2d", { willReadFrequently: true });
 const reader = new NovaReader();
 
-// Opt-in diagnostics (/nova-scan?diag=1): every 2 s, post timing and
-// detection counters to /api/telemetry. No images, tokens or identifiers.
-const DIAG = new URLSearchParams(location.search).has("diag");
+// Diagnostics: every 2 s while scanning, post timing and detection
+// counters to /api/telemetry. No images, tokens or identifiers. On by
+// default while the scanner is being tuned; /nova-scan?diag=0 turns it off.
+const DIAG = new URLSearchParams(location.search).get("diag") !== "0";
 const diag = {
   session: Math.random().toString(36).slice(2, 10),
   start: 0, // camera or clip start (performance.now)
@@ -246,7 +247,7 @@ $("start").addEventListener("click", async () => {
   }
 });
 
-if (DIAG) $("info").textContent = "מצב אבחון פעיל: נתוני זמנים (בלי תמונות) נשלחים לשרת";
+if (DIAG) $("info").textContent = "אבחון פעיל: נתוני זמנים בלבד (בלי תמונות) נשלחים לשרת. לכיבוי: ?diag=0";
 
 // Read a clip filmed with the phone (useful to test without a live screen).
 $("file").addEventListener("change", async () => {

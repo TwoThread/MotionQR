@@ -49,13 +49,13 @@ has watched the cloud turn at that rate for about half a second, so a photo
 or a screenshot of the cloud is refused. A live video relay is not stopped
 this way, but each token works once and expires after 60 s.
 
-Diagnostics. Open `/nova?diag=1` (its phone QR then opens
-`/nova-scan?diag=1`) or `/nova-scan?diag=1` directly, and the scanner posts
-timing and detection counters to `/api/telemetry` every 2 s: frame rate,
-grab and read time per frame, why frames were not read, registration
+Diagnostics. While scanning, `/nova-scan` posts timing and detection
+counters to `/api/telemetry` every 2 s (`?diag=0` turns this off): frame
+rate, grab and read time per frame, why frames were not read, registration
 quality, decodes and when the cloud was first seen, decoded and accepted.
-No images, tokens or device identifiers are sent, and reports are kept in
-memory only. `GET /api/telemetry` lists them.
+No images, tokens or device identifiers are sent. Reports are kept in
+memory and written to the function log; `GET /api/telemetry` lists the
+ones the current instance holds.
 
 ## Motion styles
 
