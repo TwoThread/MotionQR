@@ -1,4 +1,5 @@
-// Nova scanner: camera -> NovaReader -> redeem the single-use token.
+// Nova scanner: camera (or a recorded clip) -> NovaReader -> redeem the
+// single-use token. An overlay shows what the reader sees.
 
 import { NovaReader } from "./reader.js";
 import { PREFIX } from "./codec.js";
@@ -8,8 +9,17 @@ const N = 192; // analysis resolution
 const CROP = 0.86; // matches the dashed circle (7% inset)
 const REPEAT_MS = 4000;
 
+const HINTS = {
+  none: "מחפש קוד… כוון אל הכדור",
+  close: "קרוב מדי: התרחק עד שכל הכדור בתוך העיגול",
+  marker: "לא מוצא את הפס הלבן: נסה להוריד את בהירות המסך",
+  contrast: "הצבעים לא ברורים: נסה להוריד את בהירות המסך או להתקרב",
+  cells: "הכדור קטן מדי: התקרב קצת",
+};
+
 const $ = (id) => document.getElementById(id);
 const video = $("video");
+const overlay = $("overlay").getContext("2d");
 const scratch = document.createElement("canvas");
 scratch.width = scratch.height = N;
 const g = scratch.getContext("2d", { willReadFrequently: true });
@@ -20,6 +30,8 @@ let lastToken = null;
 let lastAt = 0;
 let fpsN = 0;
 let fpsT = performance.now();
+let looping = false;
+const counts = {};
 
 function show(text, kind) {
   $("result").textContent = text;
@@ -40,8 +52,30 @@ async function onToken(token) {
   reader.reset();
   setTimeout(() => {
     busy = false;
-    show("מחפש קוד…", "info");
+    show(HINTS.none, "info");
   }, 2500);
+}
+
+function drawOverlay(view) {
+  const W = overlay.canvas.width;
+  overlay.clearRect(0, 0, W, W);
+  if (!view || view.cx === undefined) return;
+  // The analysed square is the centre CROP of the view.
+  const k = (W * CROP) / N;
+  const o = (W * (1 - CROP)) / 2;
+  const x = o + view.cx * k, y = o + view.cy * k, r = view.radius * k;
+  overlay.lineWidth = 2;
+  overlay.strokeStyle = view.stable ? "rgba(61,220,132,0.9)" : "rgba(255,176,32,0.8)";
+  overlay.beginPath();
+  overlay.arc(x, y, r, 0, Math.PI * 2);
+  overlay.stroke();
+  if (view.marker !== undefined) {
+    overlay.strokeStyle = "rgba(255,255,255,0.9)";
+    overlay.beginPath();
+    overlay.moveTo(x, y);
+    overlay.lineTo(x + r * Math.cos(view.marker), y + r * Math.sin(view.marker));
+    overlay.stroke();
+  }
 }
 
 function processFrame() {
@@ -50,22 +84,30 @@ function processFrame() {
   const side = Math.min(w, h) * CROP;
   g.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, N, N);
   const { view, token } = reader.push(g.getImageData(0, 0, N, N).data, N);
+  const reason = view ? (view.stable ? "ok" : view.reason) : "none";
+  counts[reason] = (counts[reason] || 0) + 1;
+  drawOverlay(view);
   $("meter").style.width = `${Math.round(reader.progress * 100)}%`;
   if (!busy) {
-    if (!view) show("מחפש קוד… כוון אל הכדור", "info");
-    else if (reader.progress > 0) show("קורא…", "info");
+    if (reader.progress > 0 && (reason === "ok" || reason === "fade")) show(`קורא… ${Math.round(reader.progress * 6)}/6`, "info");
+    else if (HINTS[reason]) show(HINTS[reason], reason === "none" ? "info" : "warn");
   }
   if (token) onToken(token);
   fpsN++;
   const t = performance.now();
   if (t - fpsT > 1000) {
-    $("info").textContent = `${w}x${h} · ${Math.round((fpsN * 1000) / (t - fpsT))} fps`;
+    const total = Object.values(counts).reduce((p, q) => p + q, 0);
+    const mix = Object.entries(counts).map(([k, v]) => `${k} ${Math.round((v * 100) / total)}%`).join(" · ");
+    $("info").textContent = `${w}x${h} · ${Math.round((fpsN * 1000) / (t - fpsT))} fps · ${mix}`;
+    for (const k of Object.keys(counts)) delete counts[k];
     fpsT = t;
     fpsN = 0;
   }
 }
 
 function loop() {
+  if (looping) return;
+  looping = true;
   if ("requestVideoFrameCallback" in HTMLVideoElement.prototype) {
     const cb = () => {
       processFrame();
@@ -85,6 +127,20 @@ function loop() {
   }
 }
 
+// Phone cameras pointed at a bright screen tend to clip the colours. Where
+// the browser allows it, turn the exposure down a little.
+async function tameExposure(track) {
+  try {
+    const caps = track.getCapabilities?.() ?? {};
+    const want = {};
+    if (caps.exposureCompensation) want.exposureCompensation = Math.max(caps.exposureCompensation.min, -1);
+    if (caps.focusMode?.includes("continuous")) want.focusMode = "continuous";
+    if (Object.keys(want).length) await track.applyConstraints({ advanced: [want] });
+  } catch {
+    /* not supported here: keep the defaults */
+  }
+}
+
 $("start").addEventListener("click", async () => {
   if (!navigator.mediaDevices?.getUserMedia) {
     show("הדפדפן לא תומך במצלמה (צריך HTTPS)", "bad");
@@ -95,12 +151,31 @@ $("start").addEventListener("click", async () => {
       audio: false,
       video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
     });
+    await tameExposure(stream.getVideoTracks()[0]);
     video.srcObject = stream;
+    video.loop = false;
     await video.play();
     $("start").classList.add("hidden");
-    show("מחפש קוד… כוון אל הכדור", "info");
+    show(HINTS.none, "info");
     loop();
   } catch (err) {
     show(`אין גישה למצלמה: ${err.name}`, "bad");
+  }
+});
+
+// Read a clip filmed with the phone (useful to test without a live screen).
+$("file").addEventListener("change", async () => {
+  const file = $("file").files[0];
+  if (!file) return;
+  video.srcObject = null;
+  video.src = URL.createObjectURL(file);
+  video.loop = true;
+  reader.reset();
+  try {
+    await video.play();
+    show("קורא מהסרטון…", "info");
+    loop();
+  } catch (err) {
+    show(`לא הצלחתי לנגן את הסרטון: ${err.name}`, "bad");
   }
 });

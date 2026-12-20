@@ -14,14 +14,17 @@
   <main class="nova">
     <div class="scanner">
       <video id="video" playsinline muted></video>
+      <canvas id="overlay" width="400" height="400" aria-hidden="true"></canvas>
       <div class="ring"></div>
     </div>
     <div class="meter" aria-hidden="true"><i id="meter"></i></div>
     <div id="result" class="flash info" role="status">לחץ "הפעל מצלמה"</div>
     <div class="row">
       <button id="start">הפעל מצלמה</button>
-      <span class="mono" dir="ltr" id="info"></span>
+      <label class="file">סרטון מהגלריה<input id="file" type="file" accept="video/*"></label>
     </div>
+    <p class="hint">החזק את הטלפון כ־30 עד 50 ס״מ מהמסך, כך שכל הכדור בתוך העיגול ויש סביבו שוליים שחורים. מסך בבהירות בינונית עובד הכי טוב.</p>
+    <div class="row mono" dir="ltr" id="info"></div>
   </main>
   <script type="module" src="/js/nova/scan.js"></script>
 </body>
