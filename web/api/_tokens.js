@@ -1,0 +1,98 @@
+// Single-use tokens for the web demo (same rules as motion_qr/tokens.py).
+//
+// Serverless instances share no memory, so a token carries its own proof:
+//   12 bytes = 4-byte expiry (unix seconds) + 4 random bytes + 4-byte HMAC
+// encoded as 16 base64url characters. Any instance can check the signature
+// and the expiry. The only shared state is "which tokens were redeemed",
+// kept in Upstash Redis when it is configured (Vercel's Redis integration
+// sets the variables), otherwise in this instance's memory.
+
+import crypto from "node:crypto";
+
+export const TOKEN_PREFIX = "MQ:";
+export const TTL_SECONDS = 60;
+
+const SECRET = process.env.TOKEN_SECRET
+  ? Buffer.from(process.env.TOKEN_SECRET)
+  : crypto.randomBytes(32); // per-instance fallback: never a guessable constant
+
+const REDIS_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
+const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
+
+const memoryUsed = new Map(); // token -> expiry (ms)
+
+function mac(body) {
+  return crypto.createHmac("sha256", SECRET).update(body).digest().subarray(0, 4);
+}
+
+export function issueToken(now = Date.now()) {
+  const body = Buffer.alloc(8);
+  const expires = Math.floor(now / 1000) + TTL_SECONDS;
+  body.writeUInt32BE(expires, 0);
+  crypto.randomBytes(4).copy(body, 4);
+  const token = Buffer.concat([body, mac(body)]).toString("base64url");
+  return { token, payload: TOKEN_PREFIX + token, expiresAt: expires * 1000 };
+}
+
+/** Check signature and expiry. Returns "ok", "expired" or "unknown". */
+export function verifyToken(token, now = Date.now()) {
+  if (typeof token !== "string" || !/^[A-Za-z0-9_-]{16}$/.test(token)) return "unknown";
+  const raw = Buffer.from(token, "base64url");
+  if (raw.length !== 12) return "unknown";
+  const body = raw.subarray(0, 8);
+  if (!crypto.timingSafeEqual(raw.subarray(8), mac(body))) return "unknown";
+  if (body.readUInt32BE(0) * 1000 <= now) return "expired";
+  return "ok";
+}
+
+export function parsePayload(payload) {
+  return typeof payload === "string" && payload.startsWith(TOKEN_PREFIX)
+    ? payload.slice(TOKEN_PREFIX.length)
+    : null;
+}
+
+async function redis(command) {
+  const res = await fetch(REDIS_URL, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${REDIS_TOKEN}`, "Content-Type": "application/json" },
+    body: JSON.stringify(command),
+  });
+  if (!res.ok) throw new Error(`redis ${res.status}`);
+  return (await res.json()).result;
+}
+
+function sweepMemory(now) {
+  for (const [t, exp] of memoryUsed) if (exp <= now) memoryUsed.delete(t);
+}
+
+/** Atomically mark a token used. Returns true if this call was the first. */
+export async function markUsed(token, now = Date.now()) {
+  const keep = TTL_SECONDS * 2;
+  if (REDIS_URL && REDIS_TOKEN) {
+    return (await redis(["SET", `mq:used:${token}`, "1", "NX", "EX", String(keep)])) === "OK";
+  }
+  sweepMemory(now);
+  if (memoryUsed.has(token)) return false;
+  memoryUsed.set(token, now + keep * 1000);
+  return true;
+}
+
+export async function isUsed(token, now = Date.now()) {
+  if (REDIS_URL && REDIS_TOKEN) return (await redis(["EXISTS", `mq:used:${token}`])) === 1;
+  sweepMemory(now);
+  return memoryUsed.has(token);
+}
+
+/** Redeem a scanned payload: "ok", "already_used", "expired" or "unknown". */
+export async function redeem(payload) {
+  const token = parsePayload(payload) ?? payload;
+  const state = verifyToken(token);
+  if (state !== "ok") {
+    // A used token that later expired should still read as used.
+    if (state === "expired" && (await isUsed(token))) return "already_used";
+    return state;
+  }
+  return (await markUsed(token)) ? "ok" : "already_used";
+}
+
+export const storage = () => (REDIS_URL && REDIS_TOKEN ? "redis" : "memory");
