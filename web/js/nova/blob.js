@@ -3,15 +3,14 @@
 // drawn on a canvas in the browser or rasterised in tests.
 
 import { BINS, binOf, shape } from "./shape.js";
-import { CYCLE_MS, RINGS, RING_SPLIT, SECTORS, SYMBOL_MS, SYMBOLS, cellValue, encodeSymbols } from "./codec.js";
+import { CYCLE_MS, FADE, RINGS, RING_SPLIT, SECTORS, SYMBOL_MS, SYMBOLS, cellValue, encodeSymbols } from "./codec.js";
 
 export const COLORS = {
   zero: [24, 206, 255], // cyan
   one: [170, 70, 255], // violet
   marker: [236, 242, 255], // white
 };
-const FADE = 0.3; // fraction of a symbol spent cross-fading from the last one
-const SPIN = 0.32; // rad/s the code pattern turns around the centre
+const SPIN = 0.14; // rad/s the code pattern turns around the centre
 
 function sphere(rows) {
   const pts = [];
@@ -52,7 +51,7 @@ export class NovaBlob {
 
   /** Lay out every dot for time `t` (ms). */
   frame(t) {
-    const s = t / 1000;
+    const s = t / 2000; // slow, calm motion
     const { base, x, y, r, a, size } = this;
     const ry = s * 0.35;
     const rx = 0.35 * Math.sin(s * 0.23);
@@ -65,8 +64,7 @@ export class NovaBlob {
       const f =
         0.17 * Math.sin(3.1 * px + 2.3 * py + 1.1 * s) +
         0.12 * Math.sin(4.3 * py - 3.7 * pz - 1.4 * s + 1.7) +
-        0.08 * Math.sin(6.1 * pz + 5.3 * px + 0.9 * s + 4.1) +
-        0.05 * Math.sin(9.0 * px - 7.0 * py + 2.1 * s);
+        0.07 * Math.sin(6.1 * pz + 5.3 * px + 0.9 * s + 4.1);
       const k = 1 + f;
       let qx = px * k, qy = py * k, qz = pz * k;
       // Rotate around Y, then X.
@@ -82,7 +80,7 @@ export class NovaBlob {
       x[i] = half + qx * persp * this.radius;
       y[i] = half + qy * persp * this.radius;
       const facing = qz / Math.hypot(qx, qy, qz);
-      const shimmer = 0.72 + 0.28 * Math.sin(f * 14 + s * 1.7 + px * 3);
+      const shimmer = 0.78 + 0.22 * Math.sin(f * 10 + s * 1.2 + px * 3);
       const body = (0.16 + 0.84 * smooth(-0.35, 0.75, facing)) * shimmer * (1 + 0.5 * f);
       // Rim light: dots on the outline always glow, which keeps the outline
       // (and so the code's centre) easy to find for the reader.
@@ -142,7 +140,7 @@ export class NovaBlob {
       const s0 = Math.floor(u);
       const fr = u - s0;
       const ring = rho < RING_SPLIT ? 0 : 1;
-      const ringW = 1 - smooth(0, 0.07, Math.abs(rho - RING_SPLIT));
+      const ringW = 1 - smooth(0, 0.1, Math.abs(rho - RING_SPLIT));
       const mixRing = (sct) => {
         const own = cells[sct * RINGS + ring];
         if (ringW <= 0) return own;
@@ -153,10 +151,10 @@ export class NovaBlob {
       let c = mixRing(s0);
       // Soften sector edges into gradients.
       const edge = fr < 0.5 ? fr : 1 - fr;
-      if (edge < 0.18) {
+      if (edge < 0.26) {
         const nb = fr < 0.5 ? (s0 + SECTORS - 1) % SECTORS : (s0 + 1) % SECTORS;
         const o = mixRing(nb);
-        const w = 0.5 * (1 - smooth(0, 0.18, edge));
+        const w = 0.5 * (1 - smooth(0, 0.26, edge));
         c = [c[0] + (o[0] - c[0]) * w, c[1] + (o[1] - c[1]) * w, c[2] + (o[2] - c[2]) * w];
       }
       rgb[j] = c[0];

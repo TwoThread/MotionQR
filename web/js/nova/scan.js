@@ -5,7 +5,7 @@ import { NovaReader } from "./reader.js";
 import { PREFIX } from "./codec.js";
 import { STATUS_TEXT, redeem } from "../common.js";
 
-const N = 192; // analysis resolution
+const N = 256; // analysis resolution (high enough for a code ~2 m away)
 const CROP = 0.86; // matches the dashed circle (7% inset)
 const REPEAT_MS = 4000;
 

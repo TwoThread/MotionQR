@@ -28,7 +28,7 @@ async function newToken(reason) {
   if (rotating) return;
   rotating = true;
   try {
-    const res = await fetch("/api/token", { cache: "no-store" });
+    const res = await fetch("/api/token?format=short", { cache: "no-store" });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     current = await res.json();
     blob.setToken(current.token);

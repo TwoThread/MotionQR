@@ -3,12 +3,12 @@
 // symbols until the Reed-Solomon block decodes.
 
 import { BINS, shape } from "./shape.js";
-import { DATA_BITS, DATA_FIRST, INDEX_SECTORS, RINGS, RING_SPLIT, SECTORS, SYMBOLS, decodeBits } from "./codec.js";
+import { DATA_BITS, DATA_FIRST, INDEX_CELLS, RINGS, RING_SPLIT, SECTORS, SYMBOLS, decodeBits } from "./codec.js";
 
 const PER_SECTOR = BINS / SECTORS;
 const TAU = 2 * Math.PI;
 const DECAY = 0.8; // weight kept by older observations of the same symbol
-const INNER = [0.18, RING_SPLIT - 0.12];
+const INNER = [0.2, RING_SPLIT - 0.12];
 const OUTER = [RING_SPLIT + 0.12, 0.97];
 
 /**
@@ -29,7 +29,7 @@ export function analyze(rgba, n) {
   let p99 = 255;
   for (let v = 255; v >= 0; v--) {
     acc += hist[v];
-    if (acc >= px * 0.01) {
+    if (acc >= px * 0.0025) { // the brightest 0.25%: a far-away code covers little of the view
       p99 = v;
       break;
     }
@@ -101,10 +101,10 @@ export function analyze(rgba, n) {
     xs[count] = i % n;
     ys[count++] = (i / n) | 0;
   }
-  if (count < px * 0.01) return null;
+  if (count < 200) return null;
   const { cx, cy, sil } = shape(xs, ys, count);
   const meanR = sil.reduce((p, q) => p + q, 0) / BINS;
-  if (meanR < n * 0.08) return null;
+  if (meanR < 9) return null; // too few pixels to read 24 cells
   const dist = new Float32Array(px);
   const bin = new Int16Array(px).fill(-1);
   for (let i = 0; i < px; i++) {
@@ -165,7 +165,7 @@ export function analyze(rgba, n) {
     u = ((u % SECTORS) + SECTORS + 0.5) % SECTORS;
     const s = Math.floor(u);
     const fr = u - s;
-    if (fr < 0.22 || fr > 0.78) continue;
+    if (fr < 0.3 || fr > 0.7) continue; // cell centres only: edges are blended
     // Remove the background level (glare, sensor black) before comparing colours.
     const red = Math.max(0, rgba[o] - bg), green = Math.max(0, rgba[o + 1] - bg), blue = Math.max(0, rgba[o + 2] - bg);
     const w = lum[i] - bg;
@@ -203,13 +203,16 @@ export function analyze(rgba, n) {
   const mid = (lo + hi) / 2;
   const soft = (c) => (Number.isNaN(hue[c]) ? 0 : Math.max(-1, Math.min(1, (hue[c] - mid) / (spread / 2))));
 
-  let symbol = 0;
+  // Index: 3 bits and their parity in the cells right after the marker.
   let confidence = 1;
-  for (const s of INDEX_SECTORS) {
-    const v = (soft(s * RINGS) + soft(s * RINGS + 1)) / 2;
-    symbol = (symbol << 1) | (v > 0 ? 1 : 0);
+  const ib = [];
+  for (let c = 0; c < INDEX_CELLS; c++) {
+    const v = soft(RINGS + c);
+    ib.push(v > 0 ? 1 : 0);
     confidence = Math.min(confidence, Math.abs(v));
   }
+  if ((ib[0] ^ ib[1] ^ ib[2]) !== ib[3]) return { stable: false, cx, cy, radius: meanR, reason: "fade" };
+  const symbol = (ib[0] << 2) | (ib[1] << 1) | ib[2];
   const data = new Float32Array(DATA_BITS);
   for (let k = 0; k < DATA_BITS; k++) {
     const v = soft(DATA_FIRST * RINGS + k);
