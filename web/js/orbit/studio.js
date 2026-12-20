@@ -1,3 +1,4 @@
+import { driftPhases } from "./drift-format.js";
 import { meshPhases } from "./mesh-format.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
 import { newId, phases } from "./format.js";
@@ -11,7 +12,7 @@ const art = $("art"), g = art.getContext("2d");
 const video = $("video"), scratch = document.createElement("canvas");
 const isParticle = shape => shape === "Mesh" || shape === "Drift";
 const KEY = "motionqr.orbit.v1.";
-let design = { ...DEFAULT }, id = newId(), frames = phases(id), particles = meshPhases(id);
+let design = { ...DEFAULT }, id = newId(), frames = phases(id), particles = meshPhases(id), drift = driftPhases(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let seconds = 0.3, motionTime = 0.3, last = 0, scanning = false, session = null;
 let saving = false, recording = false;
@@ -43,13 +44,13 @@ function library() {
 }
 
 function repaint() {
-  draw(g, isParticle(design.shape) ? particles : frames, design, seconds, motionTime);
+  draw(g, design.shape === "Drift" ? drift : design.shape === "Mesh" ? particles : frames, design, seconds, motionTime);
 }
 
 function sync() {
   $("custom").hidden = isParticle(design.shape);
   $("description").textContent = design.shape === "Drift"
-    ? "Experimental · The scanner follows dot movement in grayscale. Use 20 fps or faster and keep the phone level."
+    ? "Drift reads motion in grayscale. Any four of six patterns reveal the code. Use a camera at 20 fps or faster."
     : design.shape === "Mesh"
     ? "The moving dots carry eight patterns in 0.8 seconds. Keep the colors intact when sharing."
     : "Four moving rings carry eight patterns in 0.8 seconds.";
@@ -67,6 +68,7 @@ function switchCode(key) {
   id = key;
   frames = phases(id);
   particles = meshPhases(id);
+  drift = driftPhases(id);
   design = { ...DEFAULT, ...read(id)?.design };
   library();
   sync();
@@ -309,7 +311,7 @@ $("export").onclick = () => {
   if (!art.captureStream || !window.MediaRecorder) return say("This browser cannot export a video.");
   stop();
   const wasPaused = paused, chunks = [];
-  const stream = art.captureStream(30);
+  const stream = art.captureStream(design.shape === "Drift" ? 60 : 30);
   const type = ["video/mp4", "video/webm"].find(t => MediaRecorder.isTypeSupported(t));
   const finish = () => {
     stream.getTracks().forEach(track => track.stop());
@@ -347,7 +349,7 @@ $("export").onclick = () => {
 
 let sampledAt = 0;
 function animate(now) {
-  if (now - last >= 1000 / 64) {
+  if (design.shape === "Drift" || now - last >= 1000 / 64) {
     if (!paused && !scanning) {
       const dt = Math.min(0.1, (now - last) / 1000);
       seconds += dt;
@@ -368,6 +370,7 @@ function animate(now) {
   }
   requestAnimationFrame(animate);
 }
+if (window.location?.hash === "#drift") design.shape = "Drift";
 library();
 sync();
 if (window.location?.hash === "#scan") mode(true);

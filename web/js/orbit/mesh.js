@@ -1,4 +1,5 @@
-import { FIELD_SIZE, FIELD_RADIUS, siteIndex } from "./mesh-format.js";
+import { travel } from "./travel.js";
+import { FIELD_SIZE, FIELD_RADIUS, siteIndex, sampleField } from "./mesh-format.js";
 
 // A latitude/longitude particle surface. Displace the sphere in 3D before
 // projection so that folds pass in front of one another as the field turns.
@@ -12,19 +13,21 @@ const rows = Array.from({ length: 113 }, (_, i) => {
 // Draw additive, subpixel particles into a single reusable buffer. This
 // avoids tens of thousands of canvas state changes for every frame.
 const buffers = new WeakMap();
-export function drawMesh(g, design, time, previous, current, fade, phaseTime) {
+export function drawMesh(g, design, time, signal) {
   const drift = design.shape === "Drift";
-  // Separate surface motion from the optical clock. Keep the particles
-  // together during a phase while the light travels over the folds.
-  const t = drift ? time * 0.045 : time;
+  const { previous, current, fade } = signal;
+  // Slow the central surface so the small data shifts remain measurable.
+  // The outer folds and lighting have their own continuous time scale.
+  const t = drift ? time * 0.014 : time;
   const n = g.canvas.width;
   const scale = n / FIELD_SIZE;
   let buffer = buffers.get(g);
-  if (!buffer || buffer.width !== n) {
-    buffer = g.createImageData(n, n);
+  if (!buffer || buffer.image.width !== n) {
+    buffer = { image: g.createImageData(n, n), offsets: new Float32Array(64) };
     buffers.set(g, buffer);
   }
-  const data = buffer.data;
+  if (drift) travel(signal.frames, signal.seconds, buffer.offsets);
+  const data = buffer.image.data;
   new Uint32Array(data.buffer).fill(0xff000000);
   const orbit = design.motion === "Orbit";
   const waveSpeed = design.motion === "Wave" ? 1.55 : 1;
@@ -45,23 +48,32 @@ export function drawMesh(g, design, time, previous, current, fade, phaseTime) {
       const up = y * ct - z * st, depth = y * st + z * ct;
       const zoom = r / (1 - 0.00047 * depth * r);
       let px = (x * cr - up * sr) * zoom;
-      const py = (up * cr + x * sr) * zoom;
+      let py = (up * cr + x * sr) * zoom;
       const radial = Math.sqrt(px * px + py * py);
-      const light = 0.5 + 0.5 * sin(2 * u + 6 * v + 1.6 * wave - 1.65 * time);
+      const light = 0.5 + 0.5 * sin(2 * u + 6 * v + 1.6 * wave - (drift ? 0.56 : 1.65) * time);
       const strength = (0.23 + 0.77 * light ** 2) * (0.6 + 0.4 * depth);
-      // Drift changes position only. Mesh encodes the signal in the
-      // red/blue balance instead. Neither draws a separate overlay.
       let tone = drift ? 0.35 : 0.085;
-      if (drift && radial < FIELD_RADIUS) {
-        const index = siteIndex(px / FIELD_RADIUS, py / FIELD_RADIUS);
-        px += (current[index] ? 1 : -1) * (phaseTime - 0.5) * 8;
-      } else if (!drift && radial < FIELD_RADIUS) {
+      if (drift) {
+        if (radial < FIELD_RADIUS) {
+          const envelope = Math.min(1, (FIELD_RADIUS - radial) / 20);
+          px += envelope * sampleField(px / FIELD_RADIUS, py / FIELD_RADIUS, buffer.offsets);
+        } else {
+          const edge = Math.min(1, (radial - FIELD_RADIUS) / 142);
+          const weight = edge * edge * (3 - 2 * edge);
+          const swell = 0.062 * sin(3 * u + 4 * v + time * 0.58 * waveSpeed)
+            + (design.motion === "Bloom" ? 0.04 * sin(time * 0.8) : 0);
+          const turn = (orbit ? 0.09 : 0.055) * sin(2 * v + time * 0.45);
+          const x0 = px;
+          px += weight * (px * swell - py * turn);
+          py += weight * (py * swell + x0 * turn);
+        }
+      } else if (radial < FIELD_RADIUS) {
         const index = siteIndex(px / FIELD_RADIUS, py / FIELD_RADIUS);
         const value = previous[index] * (1 - fade) + current[index] * fade;
         tone = 0.34 + 0.39 * value;
       }
-      const greenRatio = 0.075 + 0.87 * light ** 2;
-      const blue = 255 * (0.23 + 0.74 * strength);
+      const greenRatio = drift ? 0.15 + 0.79 * light ** 2 : 0.075 + 0.87 * light ** 2;
+      const blue = 255 * (drift ? 0.34 + 0.63 * strength : 0.23 + 0.74 * strength);
       const green = blue * greenRatio;
       const red = blue * Math.max(0, tone - 0.22 * greenRatio);
       const cx = px * scale + n / 2, cy = py * scale + n / 2;
@@ -84,5 +96,5 @@ export function drawMesh(g, design, time, previous, current, fade, phaseTime) {
       }
     }
   }
-  g.putImageData(buffer, 0, 0);
+  g.putImageData(buffer.image, 0, 0);
 }

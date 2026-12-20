@@ -1,3 +1,7 @@
+import { crc } from "./crc.js";
+import { recoverDrift } from "./drift-format.js";
+export { crc };
+
 // Orbit v3. Coordinates are centred on an 800-unit square. Every phase has
 // four rings of 32 samples, clockwise from 12 o'clock, MSB first.
 export const RIM = 364;
@@ -15,16 +19,6 @@ export const CELLS = Array.from({ length: 128 }, (_, i) => {
 
 export function newId() {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, "0")).join("");
-}
-
-// CRCs reject misread cells and mixed frames. They do not authenticate a user.
-export function crc(bytes) {
-  let c = -1;
-  for (const b of bytes) {
-    c ^= b;
-    for (let j = 0; j < 8; j++) c = (c >>> 1) ^ (c & 1 ? 0xedb88320 : 0);
-  }
-  return ~c >>> 0;
 }
 
 // Each lane has a unique run of five lights followed by three gaps.
@@ -106,7 +100,12 @@ export class Reader {
       if (now - entry.now > 4000) this.parts.delete(index);
     }
     this.parts.set(phase, { part, now });
-    if (this.parts.size !== total) return null;
+    if (this.parts.size < total) return null;
+    if (this.drift && total === 4) {
+      const id = recoverDrift(this.parts, group);
+      this.parts.clear();
+      return id;
+    }
 
     const bytes = new Uint8Array(16);
     for (const [index, entry] of this.parts) bytes.set(entry.part, index * (16 / total));

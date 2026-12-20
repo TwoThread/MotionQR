@@ -91,11 +91,13 @@ export function draw(g, frames, design, seconds, t = seconds * design.speed) {
   const phase = Math.floor(tick) % COUNT;
   const blend = Math.min(1, (tick % 1) / (shape === "Mesh" ? 0.18 : 0.38));
   const fade = blend * blend * (3 - 2 * blend);
-  const previous = frames[(phase + COUNT - 1) % COUNT];
   if (shape === "Mesh" || shape === "Drift") {
-    drawMesh(g, design, t, previous, frames[phase], fade, tick % 1);
+    const signal = shape === "Drift" ? { frames, seconds }
+      : { previous: frames[(phase + COUNT - 1) % COUNT], current: frames[phase], fade };
+    drawMesh(g, design, t, signal);
     return;
   }
+  const previous = frames[(phase + COUNT - 1) % COUNT];
   const scale = g.canvas.width / 800;
   g.save();
   g.scale(scale, scale);

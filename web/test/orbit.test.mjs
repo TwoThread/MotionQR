@@ -1,4 +1,7 @@
 import { grayscale } from "../js/common.js";
+import { driftPhases, parseDrift } from "../js/orbit/drift-format.js";
+import { travel } from "../js/orbit/travel.js";
+import { OpticalReader } from "../js/orbit/optical.js";
 import { readDrift } from "../js/orbit/drift.js";
 import { meshPhases } from "../js/orbit/mesh-format.js";
 import { draw, DEFAULT } from "../js/orbit/art.js";
@@ -143,27 +146,107 @@ test("accepts earlier fixed-ring circular clips", () => {
   assert.deepEqual(render(Array.from(fixed, Number))?.part, [0x42, 0x01]);
 });
 
-test("Drift reads position changes in grayscale at 20–60 fps, never a still", () => {
+test("Drift recovers any four of six patterns in either direction", () => {
+  for (const key of [id, "0".repeat(32), "f".repeat(32)]) {
+    const frames = driftPhases(key);
+    for (let a = 0; a < 6; a++) for (let b = a + 1; b < 6; b++) {
+      const reader = new Reader();
+      let result = null, now = 0;
+      for (const j of [5, 2, 4, 1, 0, 3]) {
+        if (j === a || j === b) continue;
+        const bits = frames[j].map(bit => bit ^ (j & 1));
+        bits[(j * 7 + a + b) % 64] ^= 1;
+        const packet = parseDrift(bits);
+        assert.equal(packet?.phase, j);
+        assert.equal(result, null);
+        result = reader.push(packet, now += 165);
+      }
+      assert.equal(result, key);
+    }
+  }
+});
+
+test("Drift rejects stale, duplicate and mixed packets", () => {
+  const reader = new Reader();
+  const packets = driftPhases(id).map(bits => parseDrift(bits));
+  for (const j of [0, 1, 1, 2]) assert.equal(reader.push(packets[j], 100 * j), null);
+  assert.equal(reader.push(packets[3], 5000), null);
+  assert.equal(reader.parts.size, 1);
+  assert.equal(reader.push(parseDrift(driftPhases("0".repeat(32))[2]), 5100), null);
+  assert.equal(reader.parts.size, 1);
+  const corrupted = new Reader();
+  packets[2].part[0] ^= 16;
+  for (const packet of packets.slice(0, 4)) assert.equal(corrupted.push(packet, 5200), null);
+});
+
+test("Drift positions and velocities are continuous through every turn and loop", () => {
+  const frames = driftPhases(id);
+  const at = seconds => {
+    const out = new Float32Array(64);
+    travel(frames, seconds, out);
+    return out;
+  };
+  assert.deepEqual(at(0), at(2));
+  for (let i = 1; i <= 12; i++) {
+    const t = i / 6;
+    const left = at(t - 0.001), mid = at(t), right = at(t + 0.001);
+    for (let j = 0; j < 64; j++) {
+      assert.ok(Math.abs(right[j] - left[j]) < 0.067);
+      assert.ok(Math.abs(left[j] + right[j] - 2 * mid[j]) < 0.001);
+    }
+  }
+});
+
+test("Drift scans grayscale motion at 20–60 fps with dropped frames, never a still", () => {
   const g = {
     canvas: { width: size },
     createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
     putImageData(image) { this.pixels = image.data; }
   };
-  const frames = meshPhases(id);
+  const frames = driftPhases(id);
   for (const fps of [20, 24, 25, 30, 50, 60]) {
-    const reader = new Reader();
-    let previous = null, key = null;
+    const reader = new OpticalReader();
+    let result;
     for (let i = 0; i < fps; i++) {
+      if (i % 5 === 3) continue;
       draw(g, frames, { ...DEFAULT, shape: "Drift" }, 0.317 + i / fps);
       const gray = grayscale(g.pixels);
       if (!i) assert.equal(readDrift(gray, gray, size), null);
-      const phase = readDrift(previous, gray, size);
-      previous = gray;
-      key = reader.push(phase, i * 1000 / fps);
-      if (key) break;
+      for (let j = 0; j < gray.length; j++) {
+        g.pixels[j * 4] = g.pixels[j * 4 + 1] = g.pixels[j * 4 + 2] = gray[j];
+      }
+      result = reader.push(g.pixels, size, i * 1000 / fps);
+      if (result?.key) break;
     }
-    assert.equal(key, id, fps + " fps");
+    assert.equal(result?.key, id, fps + " fps");
+    assert.equal(result.total, 4);
   }
+});
+
+test("Drift finds a moving, off-centre display without a contrasting border", () => {
+  const side = 384;
+  const g = {
+    canvas: { width: side },
+    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
+    putImageData(image) { this.pixels = image.data; }
+  };
+  const reader = new OpticalReader(), frames = driftPhases(id);
+  const pixels = new Uint8ClampedArray(4 * size * size);
+  let result;
+  for (let i = 0; i < 30; i++) {
+    const t = i / 30;
+    draw(g, frames, { ...DEFAULT, shape: "Drift", motion: "Wave" }, t + 2.418);
+    pixels.fill(0);
+    const left = 39 + Math.round(3 * Math.cos(4 * t));
+    const top = 54 + Math.round(5 * Math.sin(3 * t));
+    for (let y = 0; y < side; y++) {
+      const start = y * 4 * side;
+      pixels.set(g.pixels.subarray(start, start + 4 * side), ((y + top) * size + left) * 4);
+    }
+    result = reader.push(pixels, size, t * 1000, { camera: true });
+    if (result?.key) break;
+  }
+  assert.equal(result?.key, id);
 });
 
 test("Mesh stays readable when a dark page surrounds the display in a phone frame", () => {
