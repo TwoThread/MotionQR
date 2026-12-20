@@ -7,6 +7,11 @@ import { STATUS_TEXT, redeem } from "../common.js";
 
 const N = 256; // analysis resolution (high enough for a code ~2 m away)
 const CROP = 0.96; // nearly the whole view, so the code can be read up close (matches the 2% inset circle)
+// A small (far) cloud is read from a zoomed crop of the full camera frame
+// around it, so it keeps enough pixels: the crop is ZOOM_FIT cloud radii wide.
+const ZOOM_FIT = 4.2;
+const ZOOM_MIN = 160; // smallest crop, in camera pixels
+const ZOOM_LOST_MS = 400;
 const REPEAT_MS = 4000;
 
 const HINTS = {
@@ -39,7 +44,7 @@ const diag = {
   win: null,
 };
 function diagWindow() {
-  return { frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0 };
+  return { zoomed: 0, frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0 };
 }
 function diagEvent(name) {
   if (DIAG && diag.events[name] === undefined) diag.events[name] = Math.round(performance.now() - diag.start);
@@ -52,6 +57,7 @@ function diagSend(extra = {}) {
     t: Math.round(performance.now() - diag.start),
     camera: diag.camera,
     frames: w.frames,
+    zoomed: w.zoomed,
     fps: Math.round((w.frames * 1000) / 2000),
     grabMs: Math.round(w.grabMs / w.frames),
     readMs: Math.round(w.readMs / w.frames),
@@ -77,6 +83,42 @@ function diagStart() {
   diag.win = diagWindow();
   clearInterval(diag.timer);
   diag.timer = setInterval(() => diagSend(), 2000);
+}
+
+let roi = null; // {x, y, side} in camera pixels while zoomed on a far cloud
+let roiGood = 0;
+
+function fullView(w, h) {
+  const side = Math.min(w, h) * CROP;
+  return { x: (w - side) / 2, y: (h - side) / 2, side };
+}
+
+/** Follow the cloud: zoom in on a small one, zoom out when it grows or is lost. */
+function steer(view, area, w, h, now) {
+  const full = fullView(w, h);
+  if (view?.profile || view?.reason === "small") {
+    const k = area.side / N;
+    const cx = area.x + view.cx * k, cy = area.y + view.cy * k, r = view.radius * k;
+    roiGood = now;
+    const want = Math.max(ZOOM_MIN, r * ZOOM_FIT);
+    if (want > full.side * 0.6) {
+      roi = null;
+      return;
+    }
+    // Move only when the cloud drifts or changes size, so the crop is steady.
+    if (roi) {
+      const off = Math.hypot(cx - (roi.x + roi.side / 2), cy - (roi.y + roi.side / 2));
+      if (off < roi.side * 0.12 && Math.abs(want / roi.side - 1) < 0.25) return;
+    }
+    const side = Math.min(want, w, h);
+    roi = {
+      x: Math.min(w - side, Math.max(0, cx - side / 2)),
+      y: Math.min(h - side, Math.max(0, cy - side / 2)),
+      side,
+    };
+  } else if (roi && (view?.reason === "close" || now - roiGood > ZOOM_LOST_MS)) {
+    roi = null;
+  }
 }
 
 let busy = false;
@@ -113,27 +155,34 @@ async function onToken(token) {
   }, 2500);
 }
 
-function drawOverlay(view) {
+function drawOverlay(view, area, w, h) {
   const W = overlay.canvas.width;
   overlay.clearRect(0, 0, W, W);
   if (!view || view.cx === undefined) return;
-  // The analysed square is the centre CROP of the view.
-  const k = (W * CROP) / N;
-  const o = (W * (1 - CROP)) / 2;
-  const x = o + view.cx * k, y = o + view.cy * k, r = view.radius * k;
+  // The video shows the centre square of the camera frame (object-fit: cover).
+  const shown = Math.min(w, h);
+  const k = W / shown;
+  const s = area.side / N;
+  const x = (area.x + view.cx * s - (w - shown) / 2) * k;
+  const y = (area.y + view.cy * s - (h - shown) / 2) * k;
+  const r = view.radius * s * k;
   overlay.lineWidth = 2;
   overlay.strokeStyle = view.stable ? "rgba(61,220,132,0.9)" : "rgba(255,176,32,0.8)";
   overlay.beginPath();
   overlay.arc(x, y, r, 0, Math.PI * 2);
   overlay.stroke();
+  if (roi) {
+    overlay.strokeStyle = "rgba(120,170,255,0.6)";
+    overlay.strokeRect((roi.x - (w - shown) / 2) * k, (roi.y - (h - shown) / 2) * k, roi.side * k, roi.side * k);
+  }
 }
 
 function processFrame() {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w) return;
   const t0 = performance.now();
-  const side = Math.min(w, h) * CROP;
-  g.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, N, N);
+  const area = roi ?? fullView(w, h);
+  g.drawImage(video, area.x, area.y, area.side, area.side, 0, 0, N, N);
   const pixels = g.getImageData(0, 0, N, N).data;
   const t1 = performance.now();
   const { view, token, waiting } = reader.push(pixels, N, t1);
@@ -143,6 +192,7 @@ function processFrame() {
   if (DIAG && diag.win) {
     const d = diag.win;
     d.frames++;
+    if (roi) d.zoomed++;
     d.grabMs += t1 - t0;
     d.readMs += t2 - t1;
     d.maxMs = Math.max(d.maxMs, t2 - t0);
@@ -165,7 +215,8 @@ function processFrame() {
     }
     if (st.rate !== null) d.rate = Math.round(st.rate * 100) / 100;
   }
-  drawOverlay(view);
+  drawOverlay(view, area, w, h);
+  steer(view, area, w, h, t2);
   $("meter").style.width = `${Math.round(reader.progress * 100)}%`;
   if (!busy) {
     if (reason === "ok") show("קורא…", "info");
