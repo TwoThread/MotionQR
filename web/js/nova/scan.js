@@ -10,11 +10,14 @@ const CROP = 0.96; // nearly the whole view, so the code can be read up close (m
 const REPEAT_MS = 4000;
 
 const HINTS = {
-  none: "מחפש קוד… כוון אל הכדור",
-  close: "קרוב מדי: התרחק עד שכל הכדור בתוך העיגול",
-  marker: "לא מוצא את הפס הלבן: נסה להוריד את בהירות המסך",
-  contrast: "הצבעים לא ברורים: נסה להוריד את בהירות המסך או להתקרב",
-  cells: "הכדור קטן מדי: התקרב קצת",
+  none: "מחפש קוד… כוון אל הטבעות",
+  close: "קרוב מדי: התרחק עד שכל הטבעות בתוך העיגול",
+  small: "רחוק מדי: התקרב קצת",
+  shape: "מחפש את הטבעת החיצונית… החזק יציב",
+  notch: "לא מוצא את החריץ בטבעת: נסה להוריד את בהירות המסך",
+  contrast: "הקשתות לא ברורות: נסה להוריד את בהירות המסך או להתקרב",
+  turning: "נקרא! מוודא שהקוד חי ומסתובב…",
+  still: "✗ הקוד לא זז: נראה כמו תמונה או צילום מסך",
 };
 
 const $ = (id) => document.getElementById(id);
@@ -83,14 +86,14 @@ function processFrame() {
   if (!w) return;
   const side = Math.min(w, h) * CROP;
   g.drawImage(video, (w - side) / 2, (h - side) / 2, side, side, 0, 0, N, N);
-  const { view, token } = reader.push(g.getImageData(0, 0, N, N).data, N);
-  const reason = view ? (view.stable ? "ok" : view.reason) : "none";
+  const { view, token, waiting } = reader.push(g.getImageData(0, 0, N, N).data, N, performance.now());
+  const reason = waiting || (view ? (view.stable ? "ok" : view.reason) : "none");
   counts[reason] = (counts[reason] || 0) + 1;
   drawOverlay(view);
   $("meter").style.width = `${Math.round(reader.progress * 100)}%`;
   if (!busy) {
-    if (reader.progress > 0 && (reason === "ok" || reason === "fade")) show(`קורא… ${Math.round(reader.progress * 6)}/6`, "info");
-    else if (HINTS[reason]) show(HINTS[reason], reason === "none" ? "info" : "warn");
+    if (reason === "ok") show("קורא…", "info");
+    else if (HINTS[reason]) show(HINTS[reason], reason === "none" || reason === "turning" ? "info" : "warn");
   }
   if (token) onToken(token);
   fpsN++;

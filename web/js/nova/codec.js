@@ -1,34 +1,35 @@
-// Nova: an animated dot-sphere code. This module holds the frame layout and
-// the bit coding, and has no DOM or canvas dependencies.
+// Nova: an animated code built like Spotify Codes and App Clip Codes: the
+// data is static geometry that one camera frame can read, and the motion is
+// decoration. This module holds the layout and the bit coding, and has no
+// DOM or canvas dependencies.
 //
-// The sphere is divided, in screen space around its centre, into 14 angular
-// sectors and 2 rings (inner and outer, split at a fixed fraction of the
-// outline radius in that direction). Each of the 28 cells shows cyan (bit 0)
-// or violet (bit 1). The pattern turns freely, so one sector, the marker, is
-// white and tells the reader where sector 0 is.
+// Around a gently moving dot sphere (decoration only) sit:
+//   - a continuous finder ring with one notch: the reader fits an ellipse to
+//     it (position, size, tilt) and the notch gives the rotation;
+//   - 3 data rings of 32 arcs each. An arc that is lit is a 1, a gap is a 0.
+//     Bits are read from brightness, never from colour, so the colours are
+//     free to flow and a camera's white balance or exposure cannot flip them.
+// 96 bits = a 6-byte token + 6 Reed-Solomon bytes (fixes 3 bad bytes),
+// XORed with a fixed pseudo-random sequence so no ring is all gaps.
 //
-//   sector 0        marker (white)
-//   sector 1        symbol index, 2 bits (inner ring = high bit)
-//   sectors 2-13    24 data bits (12 sectors x 2 rings)
-//
-// A 6-byte Nova token plus 6 Reed-Solomon parity bytes (fixes 3 bad bytes)
-// is 96 bits, sent as 4 symbols that loop, so one pass takes 1.8 s. Colours
-// glide from one symbol to the next, so the sphere never flickers. The bits
-// are XORed with a fixed pseudo-random sequence so every symbol shows both
-// colours.
+// Radii are fractions of the finder ring's centre line.
 
-export const SECTORS = 14;
-export const RINGS = 2;
-export const RING_SPLIT = 0.6; // inner ring is r < 0.6 x outline radius
-export const INDEX_CELLS = 2; // sector 1, both rings
-export const DATA_FIRST = 2;
-export const DATA_BITS = (SECTORS - DATA_FIRST) * RINGS; // 24 per symbol
+export const SEGMENTS = 32;
+export const DATA_RINGS = 3;
+export const FINDER_W = 0.05; // finder ring thickness
+export const DATA_R = [0.85, 0.72, 0.59]; // data ring centre lines, outer first
+export const DATA_W = 0.075; // data ring thickness
+export const ARC_FILL = 0.8; // share of a segment an arc covers
+export const NOTCH = (9 * Math.PI) / 180; // notch width in the finder ring
+export const NOTCH_AT = 0; // the notch is centred on angle 0; segment 0 starts there
+// The whole code turns at this rate (rad/s, clockwise on screen). It is
+// decoration, and also the liveness check: the reader only accepts a code
+// it has watched turn at this rate, so a photo or screenshot is refused.
+export const SPIN = 0.35;
+export const BLOB_R = 0.44; // the decorative sphere stays inside this radius
 export const TOKEN_BYTES = 6;
 export const PARITY = 6;
-export const SYMBOLS = Math.ceil(((TOKEN_BYTES + PARITY) * 8) / DATA_BITS); // 4
-export const SYMBOL_MS = 450;
-export const FADE = 0.45; // share of each symbol spent gliding from the last one
-export const CYCLE_MS = SYMBOLS * SYMBOL_MS;
+export const BITS = SEGMENTS * DATA_RINGS; // 96
 export const PREFIX = "MQ:";
 
 // ---------------------------------------------------------------- GF(256)
@@ -156,7 +157,7 @@ export function rsDecode(block) {
 
 // ---------------------------------------------------------------- bits
 const WHITEN = (() => {
-  const out = new Uint8Array(SYMBOLS * DATA_BITS);
+  const out = new Uint8Array(BITS);
   let s = 0x5a;
   for (let i = 0; i < out.length; i++) {
     const bit = ((s >> 6) ^ (s >> 5)) & 1; // x^7 + x^6 + 1
@@ -177,38 +178,21 @@ export function bytesToToken(bytes) {
   return btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 
-/** Token string -> SYMBOLS arrays of DATA_BITS bits (0/1). */
-export function encodeSymbols(token) {
+/** Token -> BITS bits; bit k sits in data ring floor(k / SEGMENTS), segment k % SEGMENTS. */
+export function encodeBits(token) {
   const block = rsEncode(tokenToBytes(token));
-  const symbols = [];
-  for (let s = 0; s < SYMBOLS; s++) {
-    const bits = new Uint8Array(DATA_BITS);
-    for (let i = 0; i < DATA_BITS; i++) {
-      const k = s * DATA_BITS + i;
-      const bit = k < block.length * 8 ? (block[k >> 3] >> (7 - (k & 7))) & 1 : 0;
-      bits[i] = bit ^ WHITEN[k];
-    }
-    symbols.push(bits);
-  }
-  return symbols;
+  const bits = new Uint8Array(BITS);
+  for (let k = 0; k < BITS; k++) bits[k] = ((block[k >> 3] >> (7 - (k & 7))) & 1) ^ WHITEN[k];
+  return bits;
 }
 
-/** Hard bits (SYMBOLS x DATA_BITS, flattened) -> token string or null. */
-export function decodeBits(flat) {
-  const block = new Uint8Array(TOKEN_BYTES + PARITY);
-  for (let k = 0; k < block.length * 8; k++) if (flat[k] ^ WHITEN[k]) block[k >> 3] |= 1 << (7 - (k & 7));
+/** BITS hard bits -> token string, or null when they cannot be corrected. */
+export function decodeBits(bits) {
+  const block = new Uint8Array(BITS / 8);
+  for (let k = 0; k < BITS; k++) if (bits[k] ^ WHITEN[k]) block[k >> 3] |= 1 << (7 - (k & 7));
   const data = rsDecode(block);
   return data ? bytesToToken(data) : null;
 }
 
-/** The index cells for a symbol: its 2 bits, high bit first. */
-export function indexBits(symbolIndex) {
-  return [(symbolIndex >> 1) & 1, symbolIndex & 1];
-}
-
-/** What a cell shows for a symbol: "marker", or a bit 0/1. */
-export function cellValue(symbolIndex, bits, sector, ring) {
-  if (sector === 0) return "marker";
-  if (sector < DATA_FIRST) return indexBits(symbolIndex)[(sector - 1) * RINGS + ring];
-  return bits[(sector - DATA_FIRST) * RINGS + ring];
-}
+/** Angle (radians, from the notch, in the code's own frame) of a segment's centre. */
+export const segmentAngle = (j) => NOTCH_AT + ((j + 0.5) * 2 * Math.PI) / SEGMENTS;
