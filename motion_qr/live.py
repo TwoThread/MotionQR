@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import cv2
@@ -50,23 +51,34 @@ def decode_live(
     source: str | int,
     config: DecoderConfig = DecoderConfig(),
     live: LiveConfig = LiveConfig(),
+    on_payload: Callable[[str], bool] | None = None,
 ) -> str | None:
     """Read frames from ``source`` until a QR payload is decoded.
 
     While running (with ``live.show``), a window shows the camera image next
     to the live reconstructed mask. Press ``q`` or ``Esc`` to quit.
 
+    Args:
+        source: Webcam index, video path or stream URL.
+        config: Decoder parameters.
+        live: Live-mode parameters.
+        on_payload: Called with each newly decoded payload. Return ``True``
+            to keep scanning (the motion history is cleared so the next code
+            is read from fresh frames); return ``False`` to stop. Without a
+            callback, scanning stops at the first payload.
+
     Returns:
-        The decoded payload, or ``None`` if the user quit, the stream ended
-        or the timeout expired.
+        The last decoded payload, or ``None`` if nothing was decoded before
+        the user quit, the stream ended or the timeout expired.
     """
     cap = open_capture(source)
     acc = FlowAccumulator(config.flow, decay=live.decay)
     started = time.monotonic()
     frame_index = 0
     payload: str | None = None
+    last: str | None = None
     try:
-        while payload is None:
+        while True:
             ok, frame = cap.read()
             if not ok:
                 break
@@ -81,6 +93,8 @@ def decode_live(
                     mask = flow_to_mask(acc.total, config)
                 if frame_index % live.decode_every == 0:
                     payload = decode_motion_field(acc.total, mask)
+                    if payload is not None and payload == last:
+                        payload = None  # still seeing the code we already handled
 
             if live.show:
                 if mask is None:
@@ -93,13 +107,19 @@ def decode_live(
                 if key in (ord("q"), 27):
                     break
 
+            if payload is not None:
+                last = payload
+                payload = None
+                if on_payload is None or not on_payload(last):
+                    if live.show:
+                        cv2.waitKey(1500)  # leave the decoded mask on screen briefly
+                    break
+                acc.reset()
+
             if live.timeout is not None and time.monotonic() - started > live.timeout:
                 break
-
-        if payload is not None and live.show:
-            cv2.waitKey(1500)  # leave the decoded mask on screen briefly
     finally:
         cap.release()
         if live.show:
             cv2.destroyAllWindows()
-    return payload
+    return last
