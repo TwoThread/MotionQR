@@ -1,0 +1,57 @@
+// Token API, one function so that the in-memory fallback is shared.
+//
+//   GET  /api/token                 -> new token {token, payload, expiresAt}
+//   GET  /api/token?status=<token>  -> {used, valid} (the display polls this)
+//   POST /api/token {payload}       -> {status: ok|already_used|expired|unknown}
+
+import { isUsed, issueToken, redeem, storage, verifyToken } from "./_tokens.js";
+
+async function readJson(req) {
+  if (req.body && typeof req.body === "object") return req.body;
+  if (typeof req.body === "string") return JSON.parse(req.body || "{}");
+  const chunks = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > 4096) throw new Error("body too large");
+    chunks.push(c);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString() || "{}");
+}
+
+function send(res, code, obj) {
+  res.statusCode = code;
+  res.setHeader("Content-Type", "application/json");
+  res.setHeader("Cache-Control", "no-store");
+  res.end(JSON.stringify(obj));
+}
+
+export default async function handler(req, res) {
+  try {
+    const url = new URL(req.url, "http://localhost");
+    if (req.method === "GET") {
+      const status = url.searchParams.get("status");
+      if (status) {
+        const valid = verifyToken(status);
+        return send(res, 200, { used: await isUsed(status), valid, storage: storage() });
+      }
+      return send(res, 200, { ...issueToken(), storage: storage() });
+    }
+    if (req.method === "POST") {
+      let body;
+      try {
+        body = await readJson(req);
+      } catch {
+        return send(res, 400, { error: "bad json" });
+      }
+      const payload = body.payload ?? body.token;
+      if (typeof payload !== "string" || payload.length > 64) return send(res, 400, { error: "payload required" });
+      return send(res, 200, { status: await redeem(payload) });
+    }
+    res.setHeader("Allow", "GET, POST");
+    return send(res, 405, { error: "method not allowed" });
+  } catch (err) {
+    console.error(err);
+    return send(res, 500, { error: "server error" });
+  }
+}
