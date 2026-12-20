@@ -1,5 +1,7 @@
 import { travel } from "./travel.js";
-import { contour, FLOW, RADIUS } from "./flow-field.js";
+import { FLOW, MESH_RADIUS } from "./flow-field.js";
+import { projectMesh } from "./mesh.js";
+import { FIELD_SIZE } from "./mesh-format.js";
 
 const { sin, cos, sqrt } = Math;
 const buffers = new WeakMap();
@@ -20,14 +22,9 @@ function signature(frames) {
 // Attach each dot on the sheet to the three nearest samples once.
 function buildSurface() {
   const points = [];
-  for (let row = -56; row <= 56; row++) for (let col = -56; col <= 56; col++) {
-    const u = col / 55, v = row / 55;
-    const r = sqrt(u * u + v * v);
-    if (r > 1) continue;
-    const z = sqrt(1 - r * r);
-    const a = Math.atan2(v, u) + 0.58 * z + 0.11 * sin(5 * v + 3 * u);
-    const rho = r * (1 + (contour(a) - 1) * r ** 3);
-    const x = rho * cos(a), y = rho * sin(a);
+  projectMesh("Orbit", 0, (px, py, depth, radius, u, v, wave) => {
+    const x = px / MESH_RADIUS, y = py / MESH_RADIUS;
+    const edge = Math.min(1, Math.max(0, (sqrt(x * x + y * y) - 0.68) / 0.43));
     let a0 = 0, a1 = 0, a2 = 0, p = 0, q = 0, h = 0;
     for (let j = 0; j < FLOW.length; j++) {
       const d = (FLOW[j].x - x) ** 2 + (FLOW[j].y - y) ** 2;
@@ -39,13 +36,13 @@ function buildSurface() {
       } else if (w > h) { h = w; a2 = j; }
     }
     const total = p + q + h;
-    points.push({ x, y, u, v, z, r, a, a0, a1, a2, p: p / total, q: q / total, h: h / total });
-  }
+    points.push({ x, y, u, v, wave, depth, radius, edge, a0, a1, a2, p: p / total, q: q / total, h: h / total });
+  });
   return points;
 }
 
 export function drawFlow(g, design, frames, seconds, time) {
-  const n = g.canvas.width, radius = n * RADIUS;
+  const n = g.canvas.width, scale = n / FIELD_SIZE;
   let buffer = buffers.get(g);
   if (!buffer || buffer.image.width !== n) {
     buffer = { image: g.createImageData(n, n), offsets: new Float32Array(64),
@@ -62,33 +59,35 @@ export function drawFlow(g, design, frames, seconds, time) {
   const data = image.data;
   new Uint32Array(data.buffer).fill(0xff000000);
   const t = time * 0.56;
-  const orbit = design.motion === "Orbit", wave = design.motion === "Wave";
+  const orbit = design.motion === "Orbit", isWave = design.motion === "Wave";
   const seed = signature(frames);
-  const rotation = (orbit ? 0.24 : 0.12) * sin(t + seed);
-  const zoom = radius * (0.955 + (orbit || wave ? 0.024 : 0.052) * cos(1.4 * t + seed));
+  const rotation = (orbit ? 0.145 : 0.075) * sin(t + seed);
+  const zoom = MESH_RADIUS * scale * (0.976 + (orbit || isWave ? 0.014 : 0.036) * cos(1.4 * t + seed));
   const rc = zoom * cos(rotation), rs = zoom * sin(rotation);
-  const bend = (wave ? 0.062 : 0.043) * sin(1.6 * t + seed);
-  const skew = 0.042 * cos(t * 1.35 - seed);
-  for (const { x, y, u, v, z, r, a, a0, a1, a2, p, q, h } of surface) {
+  const bend = (isWave ? 0.034 : 0.022) * sin(1.6 * t + seed);
+  const skew = 0.02 * cos(t * 1.35 - seed);
+  for (const { x, y, u, v, wave, depth, radius, edge, a0, a1, a2, p, q, h } of surface) {
     const mx = p * vx[a0] + q * vx[a1] + h * vx[a2];
     const my = p * vy[a0] + q * vy[a1] + h * vy[a2];
-    const d = p * offsets[a0] + q * offsets[a1] + h * offsets[a2];
-    const edge = r ** 8;
-    const fold = sin(6 * u + 8 * v + 3 * z - t) + 0.55 * cos(8 * u - 5 * v + t);
-    const roll = (orbit ? 2 * a + z * 7 : wave ? 7 * y + 3 * x : 10 * z) - t * 1.4;
-    const turn = edge * (0.052 * sin(3 * a + 1.3 * t) + 0.001 * d);
-    const bulge = (0.004 + 0.007 * edge) * fold;
-    const fx = x * (1 + bulge) - y * turn + mx * 0.00155;
-    const fy = y * (1 + bulge) + x * turn + my * 0.00155;
+    const influence = Math.min(1, Math.max(0, 1.9 - 3.25 * edge));
+    const d = (p * offsets[a0] + q * offsets[a1] + h * offsets[a2]) * influence;
+    const turn = edge * 0.014 * sin(2 * v + t);
+    const swell = edge * 0.01 * sin(3 * u + 4 * v + t);
+    const fx = x * (1 + swell) - y * turn + mx * 0.0012 * influence;
+    const fy = y * (1 + swell) + x * turn + my * 0.0012 * influence;
     const rx = rc * fx - rs * fy, ry = rs * fx + rc * fy;
     const cx = n / 2 + (1 + bend) * rx + skew * ry;
     const cy = n / 2 + (1 - bend) * ry + skew * rx;
-    const light = (0.5 + 0.5 * sin(roll + 1.6 * fold + seed)) ** 2;
-    const ripple = 0.5 + 0.5 * cos(48 * u + 13 * v + 2 * sin(14 * v) + 9 * z);
-    const blue = 130 + 120 * light;
-    const green = 33 + 209 * light;
-    const red = 67 - 46 * light;
-    const size = (1.85 + 1.15 * ripple + 0.35 * light + 0.3 * edge) * n / 800 * Math.exp(0.049 * d) + 0.43;
+    const light = (0.5 + 0.5 * sin(2 * u + 6 * v + 1.6 * wave - t)) ** 2;
+    const strength = (0.23 + 0.77 * light) * (0.6 + 0.4 * depth);
+    const blue = 110 + 80 * strength;
+    const green = blue * (0.23 + 0.65 * light);
+    const red = blue * (0.32 - 0.16 * light);
+    const base = (1.60 + 0.60 * strength + 0.16 * depth) * scale * (0.68 + 0.32 * radius) + 0.53;
+    // Depth changes the apparent area gradually. Limit the radius and
+    // peak emission even where the folds overlap.
+    const size = Math.min(2.75 * scale + 0.52, base * Math.exp(0.024 * d));
+    const shading = Math.min(1.42, 0.90 * Math.exp(0.081 * d));
     if (cx < size || cy < size || cx >= n - size || cy >= n - size) continue;
     const inv = 1 / (size * size);
     for (let j = Math.ceil(cy - size); j <= cy + size; j++) {
@@ -96,7 +95,8 @@ export function drawFlow(g, design, frames, seconds, time) {
       for (let i = Math.ceil(cx - size); i <= cx + size; i++) {
         const alpha = 1 - ((i - cx) ** 2 + dy) * inv;
         if (alpha <= 0) continue;
-        const k = 4 * (j * n + i), weight = Math.min(1, 1.5 * alpha);
+        const k = 4 * (j * n + i);
+        const weight = Math.min(shading * Math.min(1, 1.5 * alpha), (204 - data[k + 2]) / blue);
         data[k] += red * weight;
         data[k + 1] += green * weight;
         data[k + 2] += blue * weight;

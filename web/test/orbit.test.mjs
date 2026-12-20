@@ -297,8 +297,38 @@ test("camera samples a small target at native resolution and releases a lost cro
   assert.ok(Math.abs(camera.target.x - 320) < 1e-6);
   assert.ok(Math.abs(camera.target.y - 160) < 1e-6);
   assert.equal(camera.target.r, 50);
+  const region = camera.region;
   camera.sample(video, scratch, 100);
+  assert.equal(camera.region, region);
+  camera.sample(video, scratch, 200);
   assert.equal(camera.region, null);
+});
+
+test("fine Drift retains a first packet across focus loss and changing exposure", () => {
+  const g = particleCanvas(size), frames = driftPhases(id);
+  const reader = new OpticalReader(), pixels = new Uint8ClampedArray(4 * size * size);
+  let first = -1, result;
+  for (let i = 0; i < 25; i++) {
+    const time = i / 20;
+    draw(g, frames, { ...DEFAULT, shape: "Drift", motion: "Wave" }, 3.055 + time);
+    const gray = grayscale(g.pixels);
+    const gain = 1.8 + 0.45 * Math.sin(16 * time) + 0.16 * Math.sin(57 * time);
+    pixels.fill(0);
+    if (first < 0 || i > first + 2) {
+      for (let k = size; k < gray.length - size; k++) {
+        assert.ok(g.pixels[4 * k + 2] <= 204);
+        const blurred = (gray[k] * 2 + gray[k - 1] + gray[k + 1] + gray[k - size] + gray[k + size]) / 6;
+        pixels[k * 4] = pixels[k * 4 + 1] = pixels[k * 4 + 2] = gain * blurred + 8;
+        pixels[k * 4 + 3] = 255;
+      }
+    }
+    result = reader.push(pixels, size, time * 1000, { camera: true });
+    if (result?.count === 1 && first < 0) first = i;
+    if (first >= 0 && i <= first + 2) assert.equal(reader.reader.parts.size, 1);
+    if (result?.key) break;
+  }
+  assert.ok(first >= 0);
+  assert.equal(result?.key, id);
 });
 
 test("Drift needs temporal changes even when the outline is recognizable", () => {

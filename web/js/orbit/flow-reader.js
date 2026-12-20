@@ -19,10 +19,11 @@ function basis({ angle, aspect, shear, r }) {
 // After compensating for phone and logo motion, compare dot travel
 // along both local tangents. The changing area covered by the dots
 // supplies a second observation when individual dots blur together.
-function measureFlow(prev, next, n, pose, other, dt) {
+function measureFlow(prev, next, n, pose, other, dt, width) {
   const values = new Float32Array(64);
-  const half = Math.max(3, Math.round(pose.r * 0.085));
-  const amount = Math.min(0.014, 0.067 * dt);
+  const shifts = new Float32Array(64);
+  const half = Math.max(3, Math.round(pose.r * width));
+  const amount = Math.min(0.014, (pose.fine ? 0.053 : 0.067) * dt);
   const a = basis(pose), b = basis(other);
   for (let j = 0; j < 64; j++) {
     const { x, y, dx, dy } = FLOW[j];
@@ -47,8 +48,21 @@ function measureFlow(prev, next, n, pose, other, dt) {
         negative += w * Math.abs(val - pixel(next, n, u + ox - vx, v + oy - vy));
       }
     }
-    values[j] = (after - before) / (after + before || 1) + 0.12 * (negative - positive) / (positive + negative || 1);
+    values[j] = (after - before) / (after + before || 1);
+    shifts[j] = (negative - positive) / (positive + negative || 1);
   }
+  // Auto-exposure affects both directions at once. Estimate the gap
+  // between the two motion clusters and subtract their shared bias.
+  const ranked = values.slice().sort();
+  let lo = ranked[12], hi = ranked[51];
+  if (hi - lo < 0.033) return null;
+  for (let iter = 0; iter < 3; iter++) {
+    let split = 0;
+    while (split < 64 && ranked[split] < (lo + hi) / 2) split++;
+    lo = ranked[split >> 1];
+    hi = ranked[32 + (split >> 1)];
+  }
+  for (let j = 0; j < 64; j++) values[j] += 0.085 * shifts[j] - (lo + hi) / 2;
   return values;
 }
 
@@ -56,13 +70,26 @@ function flowPacket(values, group) {
   if (values.reduce((sum, v) => sum + Math.abs(v), 0) < 1.4) return null;
   const bits = Array.from(values, v => Number(v > 0));
   const packet = parseDrift(bits, group);
-  if (packet || group == null) return packet;
+  if (packet) return group == null || packet.group === group ? packet : null;
+  // Retry only the weakest observations. A second uncertain site may
+  // be corrected once the group has been established by a valid packet.
   const weak = Array.from(values.keys()).sort((a, b) => Math.abs(values[a]) - Math.abs(values[b]));
-  for (const i of weak.slice(0, 5)) {
+  const limit = group == null ? 3 : 6;
+  for (let a = 0; a < limit; a++) {
+    const i = weak[a];
     bits[i] ^= 1;
-    const frame = parseDrift(bits, group);
+    let frame = parseDrift(bits, group);
+    if (group != null && !frame) {
+      for (let b = a + 1; b < limit; b++) {
+        const j = weak[b];
+        bits[j] ^= 1;
+        frame = parseDrift(bits, group);
+        bits[j] ^= 1;
+        if (frame?.group === group) break;
+      }
+    }
     bits[i] ^= 1;
-    if (frame?.group === group) return frame;
+    if (frame && (group == null || frame.group === group)) return frame;
   }
   return null;
 }
@@ -70,15 +97,21 @@ function flowPacket(values, group) {
 // Compare frames far enough apart for small dots to move measurably.
 // Prefer a second interval over waiting for another cycle after a miss.
 export function readFlow(history, current, n, group) {
-  const candidates = history.filter(item => item.pose)
+  const candidates = history.filter(item => item.pose && item.pose.fine === current.pose.fine)
     .sort((a, b) => Math.abs(current.now - a.now - 72) - Math.abs(current.now - b.now - 72));
+  // On distant targets a single-pixel change can hide an entire
+  // row of dots. Also sample a wider area to average sensor noise.
+  const widths = [current.pose.fine ? 0.091 : 0.085];
+  if (current.pose.fine && current.pose.r < 85) widths.push(0.111);
   for (const previous of candidates.slice(0, 2)) {
     const dt = (current.now - previous.now) / 1000;
     if (dt < 0.023 || Math.abs(current.pose.r / previous.pose.r - 1) > 0.12) continue;
-    const values = measureFlow(previous.gray, current.gray, n, previous.pose, current.pose, dt);
-    if (!values) continue;
-    const packet = flowPacket(values, group);
-    if (packet) return { ...packet, flow: true };
+    for (const width of widths) {
+      const values = measureFlow(previous.gray, current.gray, n, previous.pose, current.pose, dt, width);
+      if (!values) continue;
+      const packet = flowPacket(values, group);
+      if (packet) return { ...packet, flow: true };
+    }
   }
   return null;
 }

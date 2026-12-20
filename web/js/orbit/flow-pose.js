@@ -1,4 +1,4 @@
-import { contour } from "./flow-field.js";
+import { contour as oldContour, meshContour } from "./flow-field.js";
 
 // Find a connected field of dots anywhere in the camera square. Small
 // blocks bridge gaps between individual dots even when focus is soft.
@@ -89,6 +89,14 @@ export function locateFlow(gray, n) {
     }
   }
   if (samples.length < 95) return null;
+  const fine = fit(samples, { ...pose }, meshContour);
+  if (fine) return fine;
+  return fit(samples, pose, oldContour);
+}
+
+function fit(samples, pose, contour) {
+  const fine = contour === meshContour;
+  if (fine) pose.r /= 1.06;
   let best = Infinity;
   for (let i = -22; i <= 22; i++) {
     const angle = i * 0.04;
@@ -98,7 +106,7 @@ export function locateFlow(gray, n) {
   }
   // A tilted screen stretches the silhouette along one axis. Fit its
   // second harmonic along with translation, scale and rotation.
-  for (let iter = 0; iter < 6; iter++) {
+  for (let iter = 0; iter < 9; iter++) {
     let dx = 0, dy = 0, dr = 0, da = 0, aspect = 0, shear = 0, weight = 0, residual = 0;
     for (const p of samples) {
       const ux = p.x - pose.x, uy = p.y - pose.y;
@@ -121,13 +129,14 @@ export function locateFlow(gray, n) {
     pose.x += 2 * pose.r * dx / weight;
     pose.y += 2 * pose.r * dy / weight;
     pose.r *= 1 + dr / weight;
-    pose.angle += 9 * da / weight;
+    pose.angle += (fine ? 2.0 : 9) * da / weight;
     pose.aspect += 1.6 * aspect / weight;
     pose.shear += 1.6 * shear / weight;
-    if (iter === 5 && residual / samples.length > 0.045) return null;
+    if (iter === 8 && residual / samples.length > (fine ? 0.05 : 0.045)) return null;
   }
   const det = 1 - pose.aspect ** 2 - pose.shear ** 2;
   if (!Number.isFinite(det) || det < 0.966) return null;
+  pose.fine = fine;
   pose.r /= det;
   return pose;
 }

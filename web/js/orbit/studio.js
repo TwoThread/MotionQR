@@ -195,6 +195,7 @@ function sample(now) {
   const source = session.preview ? art : video;
   if (source === video && (!video.videoWidth || video.readyState < 2)) return;
   session.start ??= performance.now();
+  session.progressAt ??= now;
   const result = session.camera ? session.camera.sample(video, scratch, now)
     : session.optics.push(framePixels(source, scratch, 480), 480, now, {
       preview: session.preview ? design.shape : undefined
@@ -217,18 +218,22 @@ function sample(now) {
       session.samples = 0;
       session.fpsAt = now;
     }
-    if (!result && now - session.start > 1600 && now - session.optics.detected > 1400 && !session.hint) {
+    if (now - session.progressAt > 1400 && !session.hint) {
       session.hint = true;
-      session.count = 0;
-      say("Keep the whole animation in view. If it looks small or blurry, move a little closer.");
+      say(session.count && now - session.optics.detected < 1400
+        ? "If the dots look washed out, lower the brightness on the other screen."
+        : "Keep the whole animation in view. If it looks small or blurry, move a little closer.");
     }
   }
   if (!result) return;
   const { key, count, total, kind } = result;
   if (!key) {
-    session.hint = false;
-    if (count !== session.count) say(kind + " · " + count + " of " + total + " patterns. Hold steady…");
-    session.count = count;
+    if (count !== session.count) {
+      session.progressAt = now;
+      session.hint = false;
+      session.count = count;
+      say(kind + " · " + count + " of " + total + " patterns. Hold steady…");
+    }
     return;
   }
   const elapsed = ((performance.now() - session.start) / 1000).toFixed(2);
@@ -291,10 +296,12 @@ async function start(file) {
     $("guide").hidden = !active.camera;
     await video.play();
     if (session !== active || !video.requestVideoFrameCallback) return;
-    const onFrame = now => {
+    const onFrame = (now, metadata) => {
       if (session !== active) return;
-      sample(now);
-      if (session === active) active.callback = video.requestVideoFrameCallback(onFrame);
+      // Use the frame timestamp so a busy UI thread does not distort
+      // the motion interval. Queue the next callback before decoding.
+      active.callback = video.requestVideoFrameCallback(onFrame);
+      sample(Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime * 1000 : now);
     };
     active.callback = video.requestVideoFrameCallback(onFrame);
   } catch {

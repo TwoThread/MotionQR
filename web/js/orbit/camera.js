@@ -33,9 +33,13 @@ export class OrbitCamera {
     if (!region && side >= 640 && pose && pose.r < 80) {
       const size = Math.max(SIZE / side, pose.r * 3.8 / SIZE);
       const origin = center => Math.max(0, Math.min(1 - size, center / SIZE - size / 2));
-      this.region = { x: origin(pose.x), y: origin(pose.y), size, since: now };
-    } else if (region && (!pose || (now - Math.max(region.since, this.optics.detected) > 500))) {
-      this.region = null;
+      this.region = { x: origin(pose.x), y: origin(pose.y), size, since: now, seen: now };
+    } else if (region) {
+      // A brief focus hunt should not keep flipping the sampling scale.
+      if (pose) region.seen = now;
+      if (now - region.seen > 140 || now - Math.max(region.since, this.optics.detected) > 500) {
+        this.region = null;
+      }
     }
     // Never measure motion across a crop change. Keep validated packets.
     if (this.region !== region) this.optics.history = [];
