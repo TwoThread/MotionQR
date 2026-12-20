@@ -3,9 +3,9 @@
 A browser version of the motion-defined, single-use QR code, deployable to
 Vercel as a static site plus one serverless function.
 
-- `/` (display): renders the live code on a canvas. Every frame is random
-  dots; the code exists only in the motion (figure dots move up, ground dots
-  move down). The page fetches a single-use token, polls whether it was
+- `/` (display): renders the live code on a canvas. The code exists only in
+  the motion. Particles inside the dark modules move up and the rest move down.
+  The page fetches a single-use token, polls whether it was
   redeemed and swaps in a new one the moment it is (or after 60 s). It can
   freeze the motion, reveal the hidden mask, and scan itself from its own
   canvas as a self-test.
@@ -14,6 +14,26 @@ Vercel as a static site plus one serverless function.
   it, and reads the resulting image with jsQR. A decoded token is redeemed
   against the API, which answers ok / already_used / expired / unknown.
 - `/api/token`: issues, checks and redeems tokens (see `api/_tokens.js`).
+
+## Motion styles
+
+Use the thumbnail buttons on the display to change the effect. The selected
+style travels with the URL, so you can bookmark a view such as `/?style=aurora`.
+Changing styles keeps the current token and the pause state. With reduced
+motion enabled on the device, press play to start scanning.
+
+| Style | Effect |
+| --- | --- |
+| `classic` (default) | Original white squares on black |
+| `aurora` | Blue and mint light curtains behind drifting orbs |
+| `warp` | Violet star trails around a vanishing point |
+| `ripple` | Gold sparks over expanding, undulating rings |
+| `circuit` | Green pixels in independently paced columns |
+
+The lighting in `js/styles.js` never reads the QR mask. The scanner uses the
+same vertical motion signal for every style. To check a style without a phone,
+enable the self-scan control (סריקה עצמית). This redeems real demo tokens
+until you turn it off.
 
 ## Tokens
 

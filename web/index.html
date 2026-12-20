@@ -6,32 +6,60 @@
   <title>Motion QR · תצוגה</title>
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="display">
   <header>
-    <h1>Motion QR</h1>
-    <nav><a href="/">תצוגה</a><a href="/scan">סורק</a></nav>
+    <h1 dir="ltr"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M2 2h12v12H2zm16 0h12v12H18zM2 18h12v12H2z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M6 6h4v4H6zm16 0h4v4h-4zM6 22h4v4H6zm11-5h5v5h-5zm9 0h5v5h-5zm-5 5h5v5h-5zm-4 4h5v5h-5zm9 0h5v5h-5z" fill="currentColor"/></svg>Motion QR</h1>
+    <nav><a href="/" aria-current="page">תצוגה</a><a href="/scan">סורק</a></nav>
   </header>
   <main class="layout">
-    <div class="stage" id="stage">
-      <canvas id="field" width="720" height="720" aria-label="קוד QR שנראה רק בתנועה"></canvas>
-      <canvas id="reveal" width="720" height="720" class="hidden" style="opacity:.45"></canvas>
-    </div>
+    <section class="screen" aria-label="תצוגת הקוד">
+      <div class="stage" id="stage">
+        <canvas id="field" width="720" height="720" aria-label="קוד QR שנראה רק בתנועה"></canvas>
+        <canvas id="reveal" width="720" height="720" class="hidden" aria-hidden="true"></canvas>
+      </div>
+      <div class="readout">
+        <div id="flash" class="flash info" role="status">טוען קוד…</div>
+        <span id="paused" hidden>התנועה מושהית</span>
+        <span class="mono" dir="ltr" id="payload"></span>
+      </div>
+    </section>
     <aside class="panel">
-      <h2>קוד חד-פעמי שנראה רק בתנועה</h2>
-      <p>כל פריים לבד הוא רעש אקראי. הקוד קיים רק בכיוון התנועה: נקודות בתוך המודולים הכהים זזות למעלה, וכל השאר זזות למטה. כל קוד תקף לסריקה אחת, ומתחלף מיד אחריה (או אחרי 60 שניות).</p>
-      <div id="flash" class="flash info">טוען קוד…</div>
-      <div class="status" id="status"></div>
-      <button id="pause" aria-pressed="false">⏸ הקפא תנועה (תראה שאין כלום בפריים)</button>
-      <button id="showMask" aria-pressed="false">👁 הצג את הקוד המוסתר</button>
-      <button id="selftest" aria-pressed="false">🔁 סריקה עצמית מהמסך הזה</button>
+      <div class="intro">
+        <h2>קוד QR בתנועה</h2>
+        <p>הקוד מסתתר בתנועת החלקיקים. כל סריקה מחליפה אותו בקוד חד־פעמי חדש.</p>
+      </div>
+      <section>
+        <h3 id="styleTitle">סגנון תנועה</h3>
+        <div class="styles" id="styles" role="group" aria-labelledby="styleTitle"></div>
+      </section>
+      <div class="controls">
+        <button id="pause" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path class="pauseIcon" d="M8 5v14M16 5v14" stroke-width="3"/><path class="playIcon" d="M6 4l13 8-13 8z"/></svg>
+          <span>השהיה</span>
+        </button>
+        <button id="showMask" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12q10-16 20 0-10 16-20 0Z"/><circle cx="12" cy="12" r="3"/></svg>
+          <span>חשיפת הקוד</span>
+        </button>
+        <button id="selftest" aria-pressed="false">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M2 12h20"/></svg>
+          סריקה עצמית
+        </button>
+      </div>
       <div class="mini hidden" id="selfBox">
         <canvas id="selfView" width="400" height="400"></canvas>
-        <p>מה שהסורק "רואה": תנועה למעלה בשחור, למטה בלבן.</p>
+        <p>כך הסורק משחזר את הקוד. תנועה למעלה מופיעה בשחור ותנועה למטה בלבן.</p>
       </div>
-      <h2>לסרוק מהטלפון</h2>
-      <div class="mini">
-        <canvas id="phoneQr" width="200" height="200"></canvas>
-        <p>סרוק את הקוד הרגיל הזה כדי לפתוח את הסורק בטלפון, ואז כוון את המצלמה לריבוע הנקודות. מצלמה רגילה לא תזהה בו כלום.</p>
+      <div class="status" id="status">
+        <div>החלפה בעוד <b id="seconds">—</b></div>
+        <div>סריקות מוצלחות <b id="count">0</b></div>
+      </div>
+      <div class="mini phone">
+        <canvas id="phoneQr" width="200" height="200" aria-label="קישור לסורק בטלפון"></canvas>
+        <div>
+          <h3>סריקה מהטלפון</h3>
+          <p>סרקו את הקוד הקטן כדי לפתוח את הסורק בטלפון. לאחר מכן כוונו את המצלמה לריבוע המונפש.</p>
+        </div>
       </div>
     </aside>
   </main>
