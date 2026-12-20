@@ -55,13 +55,18 @@ def decode_file(
     path: str, config: DecoderConfig, start: int, mask_out: Path, redeem_url: str | None = None
 ) -> int:
     """Decode a video file, save the mask and print the payload."""
-    frames = read_gray_frames(path, limit=start + config.n_frames)[start:]
+    frames = read_gray_frames(path, limit=config.n_frames, start=start)
     if len(frames) < 2:
         print(f"error: need at least 2 frames, got {len(frames)}", file=sys.stderr)
         return 2
     result = decode_frames(frames, config)
     mask_out.parent.mkdir(parents=True, exist_ok=True)
-    cv2.imwrite(str(mask_out), result.mask)
+    try:
+        saved = cv2.imwrite(str(mask_out), result.mask)
+    except cv2.error as exc:
+        raise OSError(f"could not save mask to {mask_out}: {exc.err}") from exc
+    if not saved:
+        raise OSError(f"could not save mask to {mask_out}")
     print(f"mask saved to {mask_out} ({result.pairs} frame pairs)", file=sys.stderr)
     if result.payload is None:
         print("no QR code decoded", file=sys.stderr)
@@ -103,6 +108,9 @@ def decode_stream(
 def main(argv: list[str] | None = None) -> int:
     """Entry point. Returns a process exit code (0 = decoded)."""
     args = build_parser().parse_args(argv)
+    if args.start < 0:
+        print("error: --start must be non-negative", file=sys.stderr)
+        return 2
     if args.frames < 2:
         print("error: --frames must be at least 2", file=sys.stderr)
         return 2

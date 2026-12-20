@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from dataclasses import dataclass
+from math import isfinite
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -44,6 +46,17 @@ class EncoderConfig:
     border: int = DEFAULT_BORDER
     seed: int | None = None
     crf: int = 16
+
+    def validate_video(self) -> None:
+        """Reject invalid file-encoding settings before rendering any frames."""
+        for name in ("width", "height", "dot_size", "fps", "duration", "speed"):
+            value = getattr(self, name)
+            if not isfinite(value) or value <= 0:
+                raise ValueError(f"{name.replace('_', '-')} must be finite and positive")
+        if self.lifetime < 0:
+            raise ValueError("lifetime must be non-negative")
+        if not 0 <= self.crf <= 51:
+            raise ValueError("crf must be in 0..51")
 
     @property
     def n_frames(self) -> int:
@@ -104,9 +117,9 @@ def generate_frames(payload: str, config: EncoderConfig) -> Iterator[np.ndarray]
     Yields:
         ``uint8`` frames of shape ``(height, width)``: white dots on black.
     """
+    # Validate the payload before opening the writer, but render frames lazily.
     field = MotionField(payload, config)
-    for _ in range(config.n_frames):
-        yield field.next_frame()
+    return (field.next_frame() for _ in range(config.n_frames))
 
 
 def encode(payload: str, output: str | Path, config: EncoderConfig | None = None) -> Path:
@@ -116,13 +129,16 @@ def encode(payload: str, output: str | Path, config: EncoderConfig | None = None
         The path of the written MP4 file.
     """
     config = config or EncoderConfig()
+    config.validate_video()
     output = Path(output)
-    write_h264(
-        generate_frames(payload, config),
-        output,
-        config.width,
-        config.height,
-        config.fps,
-        crf=config.crf,
-    )
+    frames = generate_frames(payload, config)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    # Keep the previous video intact if rendering or writing fails. A sibling
+    # directory keeps the final rename on the same filesystem.
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        video = Path(tmp) / output.name
+        write_h264(frames, video, config.width, config.height, config.fps, crf=config.crf)
+        if video.stat().st_size == 0:
+            raise OSError(f"encoder produced an empty video for {output}")
+        video.replace(output)
     return output
