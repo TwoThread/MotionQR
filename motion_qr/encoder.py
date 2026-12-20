@@ -57,6 +57,43 @@ FIGURE_DIRECTION = (0.0, -1.0)
 GROUND_DIRECTION = (0.0, 1.0)
 
 
+class MotionField:
+    """Persistent figure/ground dot layers that render one frame at a time.
+
+    The QR mask can be swapped at any moment with :meth:`set_payload`. The
+    dots themselves keep moving without a jump, only the region that moves
+    up changes, so a live display can rotate codes seamlessly.
+    """
+
+    def __init__(self, payload: str, config: EncoderConfig) -> None:
+        self.config = config
+        rng = np.random.default_rng(config.seed)
+        count = dot_count(config.width, config.height, config.density, config.dot_size)
+
+        def layer(direction: tuple[float, float]) -> DotLayer:
+            velocity = (direction[0] * config.speed, direction[1] * config.speed)
+            return DotLayer(config.width, config.height, count, velocity, config.lifetime, rng)
+
+        self._figure = layer(FIGURE_DIRECTION)
+        self._ground = layer(GROUND_DIRECTION)
+        self.mask = self._make_mask(payload)
+
+    def _make_mask(self, payload: str) -> np.ndarray:
+        c = self.config
+        return make_qr_mask(payload, c.width, c.height, max_version=c.max_version, border=c.border)
+
+    def set_payload(self, payload: str) -> None:
+        """Encode a new payload from the next frame on."""
+        self.mask = self._make_mask(payload)
+
+    def next_frame(self) -> np.ndarray:
+        """Render the current frame, then advance both layers by one step."""
+        frame = composite_frame(self._figure, self._ground, self.mask, self.config.dot_size)
+        self._figure.step()
+        self._ground.step()
+        return frame
+
+
 def generate_frames(payload: str, config: EncoderConfig) -> Iterator[np.ndarray]:
     """Yield the grayscale frames of a motion-defined QR video.
 
@@ -67,23 +104,9 @@ def generate_frames(payload: str, config: EncoderConfig) -> Iterator[np.ndarray]
     Yields:
         ``uint8`` frames of shape ``(height, width)``: white dots on black.
     """
-    mask = make_qr_mask(
-        payload, config.width, config.height, max_version=config.max_version, border=config.border
-    )
-    rng = np.random.default_rng(config.seed)
-    count = dot_count(config.width, config.height, config.density, config.dot_size)
-
-    def layer(direction: tuple[float, float]) -> DotLayer:
-        velocity = (direction[0] * config.speed, direction[1] * config.speed)
-        return DotLayer(config.width, config.height, count, velocity, config.lifetime, rng)
-
-    figure = layer(FIGURE_DIRECTION)
-    ground = layer(GROUND_DIRECTION)
-
+    field = MotionField(payload, config)
     for _ in range(config.n_frames):
-        yield composite_frame(figure, ground, mask, config.dot_size)
-        figure.step()
-        ground.step()
+        yield field.next_frame()
 
 
 def encode(payload: str, output: str | Path, config: EncoderConfig | None = None) -> Path:
