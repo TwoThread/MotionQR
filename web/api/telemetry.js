@@ -30,12 +30,17 @@ function send(res, code, obj) {
   res.end(JSON.stringify(obj));
 }
 
-/** Keep only plain numbers, short strings and flat objects of those. */
+/**
+ * Keep only plain numbers, short strings, and small objects and arrays of
+ * those. Strings may be up to 100 characters: the scanner's ring profile
+ * is three 96-character strings.
+ */
 function clean(value, depth = 0) {
   if (typeof value === "number") return Number.isFinite(value) ? Math.round(value * 100) / 100 : null;
   if (typeof value === "boolean") return value;
-  if (typeof value === "string") return value.slice(0, 40);
-  if (value && typeof value === "object" && !Array.isArray(value) && depth < 2) {
+  if (typeof value === "string") return value.slice(0, 100);
+  if (Array.isArray(value) && depth < 3) return value.slice(0, 8).map((v) => clean(v, depth + 1));
+  if (value && typeof value === "object" && depth < 3) {
     const out = {};
     for (const [k, v] of Object.entries(value).slice(0, 40)) out[k.slice(0, 30)] = clean(v, depth + 1);
     return out;
