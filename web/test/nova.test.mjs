@@ -25,7 +25,7 @@ function rng(seed) {
  * per channel (values over 255 clip), `mix` is sensor colour crosstalk.
  */
 function film(src, out, cam, rand, shift = [0, 0]) {
-  const { cover, angle = 0, tilt = 1, noise = 8, cast = [1, 1, 1], mix = 0, blur = 1, room = [16, 18, 22] } = cam;
+  const { cover, angle = 0, tilt = 1, noise = 8, cast = [1, 1, 1], mix = 0, blur = 1, room = [16, 18, 22], moire = null } = cam;
   // Auto exposure: a white screen ends up a little under full scale, a dark
   // one is brightened.
   const gain = cam.theme === "dark" ? 1.3 : 0.9;
@@ -55,6 +55,15 @@ function film(src, out, cam, rand, shift = [0, 0]) {
         b = (b / 9) * gain * cast[2] + 14;
       }
       const o = (y * N + x) * 4;
+      if (moire) {
+        // Screen sub-pixels beating against the camera's pixels: red, green
+        // and blue bands a third of a period apart, fixed in the camera view.
+        const [amp, period] = moire;
+        const ph = (2 * Math.PI * (x * 0.8 + y * 0.6)) / period;
+        r += amp * Math.sin(ph);
+        g += amp * Math.sin(ph + (2 * Math.PI) / 3);
+        b += amp * Math.sin(ph + (4 * Math.PI) / 3);
+      }
       out[o] = r + (rand() - 0.5) * noise;
       out[o + 1] = g + (rand() - 0.5) * noise;
       out[o + 2] = b + (rand() - 0.5) * noise;
@@ -133,6 +142,7 @@ const CAMERAS = {
   "screen in a warm, bright room": { cover: 0.55, angle: 0.3, noise: 15, room: [200, 180, 150] },
   "screen by a bluish window": { cover: 0.55, angle: -1, noise: 15, room: [140, 165, 205] },
   "dark theme": { cover: 0.7, angle: 0.9, theme: "dark" },
+  "close up, colour bands (moire) from the screen": { cover: 0.8, angle: 0.6, moire: [25, 14] },
 };
 
 for (const [name, cam] of Object.entries(CAMERAS)) {

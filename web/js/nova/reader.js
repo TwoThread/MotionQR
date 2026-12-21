@@ -194,7 +194,27 @@ export function analyze(rgba, n) {
   const M = [(sxx + sq) * k, sxy * k, sxy * k, (syy + sq) * k]; // cloud units -> pixels
   const radius = Math.sqrt(M[0] * M[3] - M[1] * M[2]);
 
-  const fine = boxBlur(ink, n, Math.max(1, Math.round(radius * 0.03)));
+  // Read the cells from brightness, not blue-ness. Filmed close up, a
+  // screen's red, green and blue sub-pixels beat against the camera's own
+  // pixels (moire) and paint colour bands across the cloud; the bands of the
+  // three colours are a third of a period apart, so they mostly cancel in
+  // the brightness while they swing the blue-ness. Blue-ness still finds
+  // the cloud above; here only its sign picks dark-on-light or light-on-dark.
+  const light = new Float32Array(n * n);
+  for (let i = 0, p = 0; i < light.length; i++, p += 4) light[i] = (gr * rgba[p] + gg * rgba[p + 1] + gb * rgba[p + 2]) / 3;
+  let sl = 0, si = 0, sll = 0, sil = 0, cnt = 0;
+  for (let i = 0; i < n * n; i += 3) {
+    if (outside[i]) continue;
+    sl += light[i];
+    si += ink[i];
+    sll += light[i] * light[i];
+    sil += ink[i] * light[i];
+    cnt++;
+  }
+  const cov = sil / cnt - (si / cnt) * (sl / cnt);
+  const polarity = cov < 0 ? -1 : 1; // light theme: more ink = darker
+  for (let i = 0; i < light.length; i++) light[i] *= polarity;
+  const fine = boxBlur(light, n, Math.max(1, Math.round(radius * 0.03)));
   const at = (x, y) => {
     const x0 = Math.floor(x), y0 = Math.floor(y);
     if (x0 < 0 || y0 < 0 || x0 >= n - 1 || y0 >= n - 1) return bg;
@@ -209,6 +229,40 @@ export function analyze(rgba, n) {
     }
     return row;
   });
+  // Take out a straight colour/brightness slope across the screen. Close up,
+  // a screen's colour shifts from one side to the other (viewing angle) and
+  // the phone's lens shading adds its own; that slope tips every ring's
+  // threshold to one side and the cells there all read the same. Fit
+  // ink = ring mean + b*dx + c*dy over the code rings and remove b, c.
+  const dir = new Float32Array(BINS * 2);
+  for (let b = 0; b < BINS; b++) {
+    const a = (b + 0.5) * BIN_RAD;
+    dir[2 * b] = M[0] * Math.cos(a) + M[1] * Math.sin(a);
+    dir[2 * b + 1] = M[2] * Math.cos(a) + M[3] * Math.sin(a);
+  }
+  let pxx = 0, pxy = 0, pyy = 0, pxv = 0, pyv = 0;
+  for (let i = 0; i < GRID.length; i++) {
+    if (GRID[i] < RINGS[0].r0 || GRID[i] > RINGS[RINGS.length - 1].r1) continue;
+    const row = profile[i], r = GRID[i];
+    let mean = 0;
+    for (const v of row) mean += v / BINS;
+    for (let b = 0; b < BINS; b++) {
+      const dx = dir[2 * b] * r, dy = dir[2 * b + 1] * r, v = row[b] - mean;
+      pxx += dx * dx;
+      pxy += dx * dy;
+      pyy += dy * dy;
+      pxv += dx * v;
+      pyv += dy * v;
+    }
+  }
+  const det2 = pxx * pyy - pxy * pxy;
+  if (det2 > 0) {
+    const sb = (pxv * pyy - pyv * pxy) / det2, sc = (pyv * pxx - pxv * pxy) / det2;
+    for (let i = 0; i < GRID.length; i++) {
+      const row = profile[i], r = GRID[i];
+      for (let b = 0; b < BINS; b++) row[b] -= (sb * dir[2 * b] + sc * dir[2 * b + 1]) * r;
+    }
+  }
   // Normalise each circle (exposure and the fall-off towards the rim cancel).
   let spread = 0, counted = 0;
   for (let i = 0; i < profile.length; i++) {
