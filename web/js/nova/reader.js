@@ -22,7 +22,15 @@ import { BINS, BITS, RINGS, SPIN, SYMMETRY, decodeBits } from "./codec.js";
 
 const EDGE = 1.05; // where the outline (30% of the peak ink) falls, in cloud radii
 const CUT = 0.3;
-const RADII = [0.2, 0.35, 0.5, 0.65, 0.8]; // where in each ring to sample
+// The profile is sampled on a fine radial grid (cloud radii) rather than at
+// the rings' expected radii: through a real camera (blur, bloom, exposure)
+// the outline found at 30% of the peak can sit 10-40% off (phone scans
+// read the rings about a third too far in), and a ring read
+// at the wrong radius mixes with its neighbour. The decoder tries a range
+// of scales on the averaged grid instead.
+export const GRID = Array.from({ length: 29 }, (_, i) => 0.1 + i * 0.04); // 0.10 .. 1.22
+const SCALES = [0.72, 0.78, 0.84, 0.9, 0.95, 1, 1.05, 1.1, 1.16, 1.22, 1.29, 1.36, 1.44];
+const TRY_SCALES = 3; // best-splitting scales given the full decode
 const SHIFT = 8; // bins the cloud may turn between frames
 const CHASE = 5; // least certain cells to try flipping when the bits do not decode
 const LIVE_SPAN = 330; // ms of watching before a token counts
@@ -193,29 +201,26 @@ export function analyze(rgba, n) {
     const fx = x - x0, fy = y - y0, i = y0 * n + x0;
     return (fine[i] * (1 - fx) + fine[i + 1] * fx) * (1 - fy) + (fine[i + n] * (1 - fx) + fine[i + n + 1] * fx) * fy;
   };
-  const profile = RINGS.map(({ r0, r1 }) => {
+  const profile = GRID.map((r) => {
     const row = new Float32Array(BINS);
     for (let b = 0; b < BINS; b++) {
       const a = (b + 0.5) * BIN_RAD, c = Math.cos(a), s = Math.sin(a);
-      let v = 0;
-      for (const f of RADII) {
-        const r = r0 + (r1 - r0) * f;
-        v += at(cx + (M[0] * c + M[1] * s) * r, cy + (M[2] * c + M[3] * s) * r);
-      }
-      row[b] = v / RADII.length;
+      row[b] = at(cx + (M[0] * c + M[1] * s) * r, cy + (M[2] * c + M[3] * s) * r);
     }
     return row;
   });
-  // Normalise each ring (exposure and the fall-off towards the rim cancel).
-  let spread = 0;
-  for (const row of profile) {
+  // Normalise each circle (exposure and the fall-off towards the rim cancel).
+  let spread = 0, counted = 0;
+  for (let i = 0; i < profile.length; i++) {
+    const row = profile[i];
     let mean = 0, sd = 0;
     for (const v of row) mean += v / BINS;
     for (const v of row) sd += (v - mean) ** 2;
     sd = Math.sqrt(sd / BINS);
-    spread += sd / RINGS.length;
+    if (GRID[i] >= RINGS[0].r0 && GRID[i] <= RINGS[RINGS.length - 1].r1) (spread += sd), counted++;
     for (let b = 0; b < BINS; b++) row[b] = sd > 0 ? (row[b] - mean) / sd : 0;
   }
+  spread /= Math.max(1, counted);
   if (spread < 0.04 * (peak - bg)) return { reason: "contrast", cx, cy, radius };
   return { profile, cx, cy, radius, peak, wb: [gr, gg, gb], bright, axis: Math.sqrt(l2 / l1) };
 }
@@ -246,11 +251,72 @@ function lerpRow(row, x) {
   return row[a] * (1 - t) + row[(a + 1) % BINS] * t;
 }
 
-/** Try every grid offset and rotation on an averaged profile; returns {token, errors} or null. */
+/**
+ * Ring rows read from the radial grid with the rings scaled by `scale`
+ * (each ring: the grid circles in its middle 70%, averaged and normalised).
+ */
+export function ringsAt(grid, scale = 1) {
+  return RINGS.map(({ r0, r1 }) => {
+    const lo = scale * (r0 + 0.15 * (r1 - r0)), hi = scale * (r1 - 0.15 * (r1 - r0));
+    const row = new Float32Array(BINS);
+    let used = 0;
+    for (let i = 0; i < GRID.length; i++) {
+      if (GRID[i] < lo || GRID[i] > hi) continue;
+      for (let b = 0; b < BINS; b++) row[b] += grid[i][b];
+      used++;
+    }
+    if (!used) {
+      // Ring narrower than the grid step: take the nearest circle.
+      const mid = (lo + hi) / 2;
+      let i = 0;
+      for (let j = 1; j < GRID.length; j++) if (Math.abs(GRID[j] - mid) < Math.abs(GRID[i] - mid)) i = j;
+      row.set(grid[i]);
+    }
+    let mean = 0, sd = 0;
+    for (const v of row) mean += v / BINS;
+    for (const v of row) sd += (v - mean) ** 2;
+    sd = Math.sqrt(sd / BINS) || 1;
+    for (let b = 0; b < BINS; b++) row[b] = (row[b] - mean) / sd;
+    return row;
+  });
+}
+
+/**
+ * Rank the ring scales on an averaged radial grid by how cleanly their
+ * cells split into dense and sparse (coarse offset search: cheap).
+ */
+export function rankScales(grid) {
+  return SCALES.map((scale) => ({ scale, score: splitRings(ringsAt(grid, scale), 2).score }))
+    .sort((a, b) => b.score - a.score)
+    .map((t) => t.scale);
+}
+
+/**
+ * Decode an averaged radial grid at the best few ring scales (from
+ * rankScales). Only the best scale gets Chase decoding. Returns
+ * {token, errors, scale, rings}; token is null when nothing decodes.
+ */
+export function decodeGrid(grid, ranked = rankScales(grid)) {
+  let first = null;
+  for (const [i, scale] of ranked.slice(0, TRY_SCALES).entries()) {
+    const rings = ringsAt(grid, scale);
+    const got = decodeSplit(splitRings(rings), i === 0 ? CHASE : 0);
+    if (!first) first = { scale, rings };
+    if (got) return { ...got, scale, rings };
+  }
+  return { token: null, errors: null, ...first };
+}
+
+/** Try every grid offset and rotation on an averaged 3-ring profile; returns {token, errors} or null. */
 export function decodeProfile(rows) {
+  return decodeSplit(splitRings(rows), CHASE);
+}
+
+/** Best cell-grid offset for the rings: cell values, bits and confidence. */
+function splitRings(rows, step = 0.5) {
   const period = BINS / SYMMETRY;
   let best = null;
-  for (let off = 0; off < period; off += 0.5) {
+  for (let off = 0; off < period; off += step) {
     const vals = [];
     const conf = []; // how sure each cell is: distance from the threshold
     let score = 0;
@@ -282,6 +348,11 @@ export function decodeProfile(rows) {
     }
     if (!best || score > best.score) best = { score, vals, conf };
   }
+  return best;
+}
+
+/** Rotations (and Chase flips) of a split; returns {token, errors} or null. */
+function decodeSplit(best, chase) {
   // The grid repeats SYMMETRY times around: try each rotation. If the bits
   // do not decode as read, also try flipping the few least certain cells
   // (Chase decoding): a cell sitting right on the threshold is the likeliest
@@ -289,14 +360,14 @@ export function decodeProfile(rows) {
   const order = [];
   for (let k = 0; k < RINGS.length; k++) for (let j = 0; j < RINGS[k].cells; j++) order.push([best.conf[k][j], k, j]);
   order.sort((a, b) => a[0] - b[0]);
-  const shaky = order.slice(0, CHASE).map(([, k, j]) => [k, j]);
+  const shaky = order.slice(0, chase).map(([, k, j]) => [k, j]);
   let found = null;
-  for (let pass = 0; pass < 2 && !found; pass++) {
+  for (let pass = 0; pass < (chase ? 2 : 1) && !found; pass++) {
     for (let rot = 0; rot < SYMMETRY; rot++) {
-      const flips = pass === 0 ? 1 : 1 << CHASE;
+      const flips = pass === 0 ? 1 : 1 << chase;
       for (let mask = pass === 0 ? 0 : 1; mask < flips; mask++) {
         const vals = best.vals.map((r) => r.slice());
-        for (let b = 0; b < CHASE; b++) if (mask & (1 << b)) vals[shaky[b][0]][shaky[b][1]] ^= 1;
+        for (let b = 0; b < chase; b++) if (mask & (1 << b)) vals[shaky[b][0]][shaky[b][1]] ^= 1;
         const bits = [];
         for (let k = 0; k < RINGS.length; k++) {
           const n = RINGS[k].cells, step = n / SYMMETRY;
@@ -319,14 +390,16 @@ export class NovaReader {
   }
 
   reset() {
-    this.avg = null; // averaged profile, in the cloud's own frame
+    this.avg = null; // averaged radial grid, in the cloud's own frame
+    this.rings = null;
+    this.ranked = null; // ring scales, best first (re-ranked every few frames)
     this.frames = 0;
     this.turn = 0; // bins turned since the first frame
     this.track = []; // [time ms, turn in radians]
     this.lastSeen = -Infinity;
     this.token = null;
     // Latest numbers for diagnostics: registration quality, decode, turn rate.
-    this.stats = { corr: null, decoded: false, errors: null, rate: this.stats?.rate ?? null };
+    this.stats = { corr: null, decoded: false, errors: null, scale: null, rate: this.stats?.rate ?? null };
   }
 
   /** 0..1 for a progress bar: gathering frames, then watching the cloud turn. */
@@ -375,8 +448,9 @@ export class NovaReader {
       // How far has the cloud turned? Search near the last angle.
       const corr = (s) => {
         let v = 0;
-        for (let k = 0; k < rows.length; k++) for (let b = 0; b < BINS; b += 1) v += this.avg[k][b] * lerpRow(rows[k], b + s);
-        return v / (rows.length * BINS);
+        let used = 0;
+        for (let k = 0; k < rows.length; k += 2, used++) for (let b = 0; b < BINS; b += 1) v += this.avg[k][b] * lerpRow(rows[k], b + s);
+        return v / (used * BINS);
       };
       const base = Math.round(this.turn);
       let bestS = base, bestC = -Infinity;
@@ -404,10 +478,13 @@ export class NovaReader {
     view.stable = true;
 
     if (this.frames >= 3) {
-      const got = decodeProfile(this.avg);
-      this.stats.decoded = !!got;
-      this.stats.errors = got ? got.errors : null;
-      if (got) this.token = got.token;
+      if (!this.ranked || this.frames % 4 === 0) this.ranked = rankScales(this.avg);
+      const got = decodeGrid(this.avg, this.ranked);
+      this.rings = got.rings; // what was decoded, for diagnostics
+      this.stats.decoded = !!got.token;
+      this.stats.errors = got.token ? got.errors : null;
+      this.stats.scale = got.scale;
+      if (got.token) this.token = got.token;
     }
     if (!this.token) return { view, token: null };
     const live = this.live();
