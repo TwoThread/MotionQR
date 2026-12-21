@@ -5,7 +5,8 @@
 import qrcode from "../../vendor/qrcode.mjs";
 import { NovaCloud } from "./cloud.js";
 
-const POLL_MS = 800;
+const POLL_MS = 300;
+const NEXT_FRESH_MS = 25000; // a prefetched token must have this long to live
 const $ = (id) => document.getElementById(id);
 const canvas = $("cloud");
 const ctx = canvas.getContext("2d");
@@ -26,15 +27,34 @@ function flash(text, kind = "info") {
   $("flash").className = `flash ${kind}`;
 }
 
+// The next token is fetched ahead of time, so after a scan the new cloud
+// starts fading in at once instead of after a round trip to the server.
+let next = null;
+
+async function fetchToken() {
+  const res = await fetch("/api/token?format=nova", { cache: "no-store" });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res.json();
+}
+
+async function prefetch() {
+  try {
+    next = await fetchToken();
+  } catch {
+    next = null;
+  }
+}
+
 async function newToken(reason) {
   if (rotating) return;
   rotating = true;
   try {
-    const res = await fetch("/api/token?format=nova", { cache: "no-store" });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    current = await res.json();
+    const ready = next && next.expiresAt - Date.now() > NEXT_FRESH_MS ? next : null;
+    next = null;
+    current = ready ?? (await fetchToken());
     cloud.setToken(current.token, clock);
     flash(reason || "הקוד מוכן לסריקה", reason ? "ok" : "info");
+    prefetch();
   } catch {
     flash("לא הצלחתי לקבל קוד מהשרת, מנסה שוב…", "bad");
     setTimeout(() => newToken(reason), 2000);
@@ -43,17 +63,22 @@ async function newToken(reason) {
   }
 }
 
+let polling = false;
 async function poll() {
-  if (!current || rotating) return;
+  if (!current || rotating || polling) return;
   if (Date.now() >= current.expiresAt - 500) return newToken();
+  polling = true;
   try {
-    const res = await fetch(`/api/token?status=${encodeURIComponent(current.token)}`, { cache: "no-store" });
-    if ((await res.json()).used) {
+    const token = current.token;
+    const res = await fetch(`/api/token?status=${encodeURIComponent(token)}`, { cache: "no-store" });
+    if ((await res.json()).used && current.token === token) {
       scans++;
       await newToken(`✓ נסרק! הקוד נוצל והוחלף בחדש (${scans})`);
     }
   } catch {
     /* try again on the next poll */
+  } finally {
+    polling = false;
   }
 }
 

@@ -24,7 +24,8 @@ const EDGE = 1.05; // where the outline (30% of the peak ink) falls, in cloud ra
 const CUT = 0.3;
 const RADII = [0.2, 0.35, 0.5, 0.65, 0.8]; // where in each ring to sample
 const SHIFT = 8; // bins the cloud may turn between frames
-const LIVE_SPAN = 450; // ms of watching before a token counts
+const CHASE = 5; // least certain cells to try flipping when the bits do not decode
+const LIVE_SPAN = 330; // ms of watching before a token counts
 const LIVE_LOST = 600; // ms without the cloud before starting over
 const WINDOW = 1500; // ms of turning history kept
 const BIN_RAD = (2 * Math.PI) / BINS;
@@ -232,6 +233,7 @@ export function decodeProfile(rows) {
   let best = null;
   for (let off = 0; off < period; off += 0.5) {
     const vals = [];
+    const conf = []; // how sure each cell is: distance from the threshold
     let score = 0;
     for (let k = 0; k < RINGS.length; k++) {
       const n = RINGS[k].cells, w = BINS / n;
@@ -257,21 +259,36 @@ export function decodeProfile(rows) {
       for (const v of ring) within += Math.min((v - lo) ** 2, (v - hi) ** 2);
       score += ((hi - lo) ** 2 * n) / (within + 1e-6 * n);
       vals.push(Array.from(ring, (v) => (v > mid ? 1 : 0)));
+      conf.push(Array.from(ring, (v) => Math.abs(v - mid) / (hi - lo + 1e-6)));
     }
-    if (!best || score > best.score) best = { score, vals };
+    if (!best || score > best.score) best = { score, vals, conf };
   }
-  // The grid repeats SYMMETRY times around: try each rotation.
+  // The grid repeats SYMMETRY times around: try each rotation. If the bits
+  // do not decode as read, also try flipping the few least certain cells
+  // (Chase decoding): a cell sitting right on the threshold is the likeliest
+  // to be wrong, and this rescues frames Reed-Solomon alone would drop.
+  const order = [];
+  for (let k = 0; k < RINGS.length; k++) for (let j = 0; j < RINGS[k].cells; j++) order.push([best.conf[k][j], k, j]);
+  order.sort((a, b) => a[0] - b[0]);
+  const shaky = order.slice(0, CHASE).map(([, k, j]) => [k, j]);
   let found = null;
-  for (let rot = 0; rot < SYMMETRY; rot++) {
-    const bits = [];
-    for (let k = 0; k < RINGS.length; k++) {
-      const n = RINGS[k].cells, step = n / SYMMETRY;
-      for (let j = 0; j < n; j++) bits.push(best.vals[k][(j + rot * step) % n]);
-    }
-    const got = decodeBits(bits);
-    if (got && got.errors <= 2) {
-      if (found && found.token !== got.token) return null; // ambiguous
-      if (!found || got.errors < found.errors) found = got;
+  for (let pass = 0; pass < 2 && !found; pass++) {
+    for (let rot = 0; rot < SYMMETRY; rot++) {
+      const flips = pass === 0 ? 1 : 1 << CHASE;
+      for (let mask = pass === 0 ? 0 : 1; mask < flips; mask++) {
+        const vals = best.vals.map((r) => r.slice());
+        for (let b = 0; b < CHASE; b++) if (mask & (1 << b)) vals[shaky[b][0]][shaky[b][1]] ^= 1;
+        const bits = [];
+        for (let k = 0; k < RINGS.length; k++) {
+          const n = RINGS[k].cells, step = n / SYMMETRY;
+          for (let j = 0; j < n; j++) bits.push(vals[k][(j + rot * step) % n]);
+        }
+        const got = decodeBits(bits);
+        if (got && got.errors <= 2) {
+          if (found && found.token !== got.token) return null; // ambiguous
+          if (!found || got.errors < found.errors) found = got;
+        }
+      }
     }
   }
   return found;

@@ -29,7 +29,7 @@ export const SPARSE = 0.32; // ... of a 0 cell
 export const CORE = 0.95; // ... inside the inner ring
 export const RIM_LEVEL = 0.95; // ... of the rim
 // The cloud turns at this rate (rad/s, clockwise on screen).
-export const SPIN = 0.3;
+export const SPIN = 0.4;
 export const BINS = 384; // angular resolution of the reader (cells are 24, 12 and 8 bins)
 export const SYMMETRY = 16; // the cell grid repeats every 2*PI/16
 export const TOKEN_BYTES = 6;
