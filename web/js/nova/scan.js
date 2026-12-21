@@ -44,7 +44,7 @@ const diag = {
   win: null,
 };
 function diagWindow() {
-  return { zoomed: 0, frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0, look: null, avg: null };
+  return { zoomed: 0, frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0, look: null, avg: null, scale: null };
 }
 function diagEvent(name) {
   if (DIAG && diag.events[name] === undefined) diag.events[name] = Math.round(performance.now() - diag.start);
@@ -77,6 +77,7 @@ function diagSend(extra = {}) {
     // Sent only from windows with no decode at all, so it never carries a
     // readable token.
     look: w.look,
+    scale: w.scale,
     profile: w.decoded ? null : profileSummary(w.avg),
     ...extra,
   };
@@ -216,7 +217,8 @@ function processFrame() {
       diagEvent("cloud");
     }
     const st = reader.stats;
-    if (reader.avg) d.avg = reader.avg;
+    if (reader.rings) d.avg = reader.rings;
+    if (st.scale !== null) d.scale = st.scale;
     if (st.corr !== null) (d.corr += st.corr), d.corrN++;
     if (st.decoded) {
       d.decoded++;
