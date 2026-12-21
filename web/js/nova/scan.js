@@ -1,7 +1,7 @@
 // Nova scanner: camera (or a recorded clip) -> NovaReader -> redeem the
 // single-use token. An overlay shows what the reader sees.
 
-import { NovaReader } from "./reader.js";
+import { NovaReader, profileSummary } from "./reader.js";
 import { PREFIX } from "./codec.js";
 import { STATUS_TEXT, redeem } from "../common.js";
 
@@ -44,7 +44,7 @@ const diag = {
   win: null,
 };
 function diagWindow() {
-  return { zoomed: 0, frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0 };
+  return { zoomed: 0, frames: 0, grabMs: 0, readMs: 0, maxMs: 0, reasons: {}, radius: 0, peak: 0, corr: 0, corrN: 0, decoded: 0, errors: {}, rate: null, gapMax: 0, last: 0, look: null, avg: null };
 }
 function diagEvent(name) {
   if (DIAG && diag.events[name] === undefined) diag.events[name] = Math.round(performance.now() - diag.start);
@@ -71,6 +71,13 @@ function diagSend(extra = {}) {
     errors: w.errors,
     rate: w.rate,
     events: diag.events,
+    // What the reader last saw: white-balance gains, the screen's white
+    // level, the outline's axis ratio (1 = facing it), and the averaged ring
+    // profile it tried to decode, so failed reads can be replayed offline.
+    // Sent only from windows with no decode at all, so it never carries a
+    // readable token.
+    look: w.look,
+    profile: w.decoded ? null : profileSummary(w.avg),
     ...extra,
   };
   diag.win = diagWindow();
@@ -205,9 +212,11 @@ function processFrame() {
     if (view?.profile) {
       d.radius += view.radius;
       d.peak += view.peak;
+      d.look = { wb: view.wb.map((g) => Math.round(g * 100) / 100), white: view.bright, axis: Math.round(view.axis * 100) / 100 };
       diagEvent("cloud");
     }
     const st = reader.stats;
+    if (reader.avg) d.avg = reader.avg;
     if (st.corr !== null) (d.corr += st.corr), d.corrN++;
     if (st.decoded) {
       d.decoded++;

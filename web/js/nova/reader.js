@@ -217,7 +217,26 @@ export function analyze(rgba, n) {
     for (let b = 0; b < BINS; b++) row[b] = sd > 0 ? (row[b] - mean) / sd : 0;
   }
   if (spread < 0.04 * (peak - bg)) return { reason: "contrast", cx, cy, radius };
-  return { profile, cx, cy, radius, peak };
+  return { profile, cx, cy, radius, peak, wb: [gr, gg, gb], bright, axis: Math.sqrt(l2 / l1) };
+}
+
+/**
+ * Compact copy of an averaged profile for diagnostics: each ring cut to 96
+ * angular steps and each value (z-score) to one base-36 digit. It holds only
+ * the code's own ink pattern, nothing else from the camera.
+ */
+export function profileSummary(rows) {
+  if (!rows) return null;
+  return rows.map((row) => {
+    let out = "";
+    for (let i = 0; i < 96; i++) {
+      let v = 0;
+      for (let b = 0; b < BINS / 96; b++) v += row[(i * BINS) / 96 + b];
+      v /= BINS / 96;
+      out += Math.max(0, Math.min(35, Math.round(((v + 2.5) / 5) * 35))).toString(36);
+    }
+    return out;
+  });
 }
 
 /** Value of a circular row at a fractional bin. */
