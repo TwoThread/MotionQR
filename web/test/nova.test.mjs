@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { NovaCloud } from "../js/nova/cloud.js";
 import { BITS, PARITY, TOKEN_BYTES, decodeBits, encodeBits, rsDecode, rsEncode } from "../js/nova/codec.js";
-import { NovaReader } from "../js/nova/reader.js";
+import { GRID, NovaReader, decodeGrid } from "../js/nova/reader.js";
 
 const SIZE = 480;
 const N = 256;
@@ -164,4 +164,37 @@ test("nothing is decoded from an empty view", () => {
   const reader = new NovaReader();
   const frame = new Uint8ClampedArray(N * N * 4).fill(20);
   for (let i = 0; i < 60; i++) assert.equal(reader.push(frame, N, i * 33).token, null);
+});
+
+test("reads the rings even when the outline is found 20% off", () => {
+  // Through a real camera the outline (30% of the peak ink) can land well
+  // away from the cloud's true edge. Stretch a clean averaged grid radially
+  // by that much: the decoder must find the ring scale by itself.
+  const token = newToken();
+  const reader = new NovaReader();
+  const blob = new NovaCloud({ size: SIZE });
+  blob.setToken(token);
+  const src = new Uint8ClampedArray(SIZE * SIZE * 4);
+  const out = new Uint8ClampedArray(N * N * 4);
+  const rand = rng(5);
+  let grid = null;
+  for (let f = 0; f < 12; f++) {
+    blob.frame(2000 + f * 33);
+    blob.rasterize(src);
+    film(src, out, { cover: 0.7, angle: 0.3 }, rand);
+    reader.push(out, N, f * 33);
+    if (reader.avg) grid = reader.avg.map((r) => Float32Array.from(r));
+  }
+  for (const k of [0.8, 1.2]) {
+    // Circle i of the stretched grid shows what was at radius GRID[i] / k.
+    const stretched = GRID.map((r) => {
+      const x = r / k;
+      let i = 0;
+      while (i < GRID.length - 2 && GRID[i + 1] < x) i++;
+      const t = Math.min(1, Math.max(0, (x - GRID[i]) / (GRID[i + 1] - GRID[i])));
+      return grid[i].map((v, b) => v * (1 - t) + grid[i + 1][b] * t);
+    });
+    const got = decodeGrid(stretched);
+    assert.equal(got.token, token, `stretch ${k}`);
+  }
 });
