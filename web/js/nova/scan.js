@@ -122,6 +122,7 @@ function steer(view, area, w, h, now) {
 }
 
 let busy = false;
+let warmed = null;
 let lastToken = null;
 let lastAt = 0;
 let fpsN = 0;
@@ -152,7 +153,7 @@ async function onToken(token) {
   setTimeout(() => {
     busy = false;
     show(HINTS.none, "info");
-  }, 2500);
+  }, 1200);
 }
 
 function drawOverlay(view, area, w, h) {
@@ -221,6 +222,13 @@ function processFrame() {
   if (!busy) {
     if (reason === "ok") show("קורא…", "info");
     else if (HINTS[reason]) show(HINTS[reason], reason === "none" || reason === "turning" ? "info" : "warn");
+  }
+  // Decoded but still proving it is live: open the connection to the
+  // server now (a harmless status check), so the redeem that follows does
+  // not pay for the handshake or a cold function.
+  if (reader.token && reader.token !== warmed && !busy) {
+    warmed = reader.token;
+    fetch(`/api/token?status=${encodeURIComponent(warmed)}`, { cache: "no-store" }).catch(() => {});
   }
   if (token) onToken(token);
   fpsN++;

@@ -6,13 +6,13 @@
 //
 // Everything is a pure function of time, so any moment can be drawn again
 // (the scanner tests and the sample video rely on that). When the token
-// changes, particles born after the change use the new map, so one cloud
-// melts into the next instead of jumping.
+// changes, the old cloud fades into the new one over half a second.
 
 import { CORE, DENSE, FEATHER, RIM, RIM_LEVEL, RINGS, SPARSE, SPIN, densityAt, encodeBits } from "./codec.js";
 
 const DUST = 0.03; // faint particles around the cloud, beyond the code
 const MAX = 30000; // particles allocated
+const SWAP = 0.5; // seconds for one token's cloud to fade into the next
 
 // Particle footprints, precomputed for 4 sizes x 4x4 sub-pixel offsets so a
 // particle glides smoothly between pixels without per-pixel maths.
@@ -51,11 +51,11 @@ export const THEMES = {
     additive: true,
     palette: [
       [0, 190, 255],
-      [40, 140, 255],
-      [110, 110, 255],
-      [160, 60, 255],
-      [0, 220, 255],
-      [190, 40, 255],
+      [0, 140, 255],
+      [40, 96, 255],
+      [96, 70, 255],
+      [0, 215, 255],
+      [140, 56, 255],
     ],
   },
 };
@@ -187,7 +187,7 @@ export class NovaCloud {
 
   /** Render the cloud at time t (ms) into this.pixels. */
   frame(t) {
-    const { size, radius, acc, theme } = this;
+    const { acc, theme } = this;
     const [br, bg, bb] = theme.background;
     if (theme.additive) acc.fill(0);
     else for (let p = 0; p < acc.length; p += 3) (acc[p] = br), (acc[p + 1] = bg), (acc[p + 2] = bb);
@@ -196,35 +196,19 @@ export class NovaCloud {
       const s = t / 1000;
       const rot = SPIN * s;
       const cr = Math.cos(rot), sr = Math.sin(rot);
-      const c = size / 2;
       for (let i = 0; i < MAX; i++) {
-        // After a token change a particle finishes the life it is in, then
-        // joins the new cloud with its next full life (no popping).
-        let life = NovaCloud.life(cur, i, s);
-        if (prev && s - cur.since < 3) {
+        // After a token change the old cloud fades out and the new one fades
+        // in over SWAP seconds, so the code on show changes almost at once
+        // without any particle popping.
+        const life = NovaCloud.life(cur, i, s);
+        if (prev && s - cur.since < SWAP) {
+          const k = Math.max(0, (s - cur.since) / SWAP);
           const old = NovaCloud.life(prev, i, s);
-          if (old && s - old.age < cur.since) life = old;
-          else if (life) {
-            const then = NovaCloud.life(prev, i, cur.since);
-            const end = then ? cur.since - then.age + then.g.life : cur.since;
-            if (s - life.age < end) life = null;
-          }
+          if (old) this.particle(i, old, 1 - k, cr, sr);
+          if (life) this.particle(i, life, k, cr, sr);
+          continue;
         }
-        if (!life) continue;
-        const { g, cycle, age } = life;
-        const L = g.life;
-        // A fresh spot in the region for every life, a little soft at the edges.
-        const h1 = hash(i, cycle), h2 = hash(cycle, i), h3 = hash(i + 7919, cycle), h4 = hash(cycle + 104729, i);
-        const r = Math.sqrt(g.r0 * g.r0 + h1 * (g.r1 * g.r1 - g.r0 * g.r0));
-        const ang = g.a0 + h2 * (g.a1 - g.a0);
-        let x = r * Math.cos(ang) + (h3 - 0.5) * 0.035, y = r * Math.sin(ang) + (h4 - 0.5) * 0.035;
-        // A slow personal drift across the life.
-        const dir = hash(i ^ 0x5bd1e995, cycle) * 2 * Math.PI;
-        const d = (0.01 + 0.025 * h3) * (age - L / 2);
-        x += d * Math.cos(dir);
-        y += d * Math.sin(dir);
-        const env = Math.sin((Math.PI * age) / L);
-        this.splat(c + (x * cr - y * sr) * radius, c + (x * sr + y * cr) * radius, this.dot[i], this.alpha[i] * env * env, theme.palette[this.color[i]]);
+        if (life) this.particle(i, life, 1, cr, sr);
       }
     }
     const px = this.pixels;
@@ -234,6 +218,25 @@ export class NovaCloud {
       px[q + 2] = acc[p + 2];
       px[q + 3] = 255;
     }
+  }
+
+  /** Draw particle i in the life `life` ({g, cycle, age}), its strength scaled by `fade`. */
+  particle(i, life, fade, cr, sr) {
+    const c = this.size / 2;
+    const { g, cycle, age } = life;
+    const L = g.life;
+    // A fresh spot in the region for every life, a little soft at the edges.
+    const h1 = hash(i, cycle), h2 = hash(cycle, i), h3 = hash(i + 7919, cycle), h4 = hash(cycle + 104729, i);
+    const r = Math.sqrt(g.r0 * g.r0 + h1 * (g.r1 * g.r1 - g.r0 * g.r0));
+    const ang = g.a0 + h2 * (g.a1 - g.a0);
+    let x = r * Math.cos(ang) + (h3 - 0.5) * 0.035, y = r * Math.sin(ang) + (h4 - 0.5) * 0.035;
+    // A slow personal drift across the life.
+    const dir = hash(i ^ 0x5bd1e995, cycle) * 2 * Math.PI;
+    const d = (0.01 + 0.025 * h3) * (age - L / 2);
+    x += d * Math.cos(dir);
+    y += d * Math.sin(dir);
+    const env = Math.sin((Math.PI * age) / L);
+    this.splat(c + (x * cr - y * sr) * this.radius, c + (x * sr + y * cr) * this.radius, this.dot[i], this.alpha[i] * env * env * fade, this.theme.palette[this.color[i]]);
   }
 
   /** Draw one soft round particle (pixel units). */
@@ -253,9 +256,11 @@ export class NovaCloud {
         if (v === 0) continue;
         const m = v * a;
         if (additive) {
-          acc[p] += r * m;
-          acc[p + 1] += g * m;
-          acc[p + 2] += b * m;
+          // Screen blend: overlapping particles brighten towards their own
+          // colour, never past it to white, so dense clumps stay blue.
+          acc[p] += (255 - acc[p]) * (r / 255) * m;
+          acc[p + 1] += (255 - acc[p + 1]) * (g / 255) * m;
+          acc[p + 2] += (255 - acc[p + 2]) * (b / 255) * m;
         } else {
           acc[p] += (r - acc[p]) * m;
           acc[p + 1] += (g - acc[p + 1]) * m;

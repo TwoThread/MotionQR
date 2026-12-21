@@ -32,8 +32,9 @@ take turns, so a cell's brightness stays steady while every particle moves,
 fades out and is born again somewhere else in its cell. The 96 bits are a
 6-byte token (`/api/token?format=nova`: 16-bit expiry, 1 random byte, 24-bit
 HMAC over the full expiry) plus 6 Reed-Solomon bytes (fixes 3 bad bytes),
-whitened so 1s and 0s mix. A new token melts in as particles finish their
-lives, over about a second.
+whitened so 1s and 0s mix. After a scan the display swaps to a token it
+fetched in advance, and the old cloud fades into the new one in half a
+second.
 
 How it is read (`js/nova/reader.js`). The reader measures "blue-ness"
 (blue minus the mean of red and green) after balancing on the screen's
@@ -44,8 +45,8 @@ correlating with the running average, and averages the frames in the
 cloud's own frame of reference. The cell grid is not marked, so it tries the
 16 rotations the grid allows and lets Reed-Solomon pick the right one.
 
-Liveness. The cloud turns at 0.3 rad/s. A token only counts after the reader
-has watched the cloud turn at that rate for about half a second, so a photo
+Liveness. The cloud turns at 0.4 rad/s. A token only counts after the reader
+has watched the cloud turn at that rate for about a third of a second, so a photo
 or a screenshot of the cloud is refused. A live video relay is not stopped
 this way, but each token works once and expires after 60 s.
 
