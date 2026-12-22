@@ -41,6 +41,10 @@
       <h1>Scan a mark.</h1>
       <div id="rate"></div>
       <p>Keep the moving code in view. The guide follows it automatically.</p>
+      <label class="speed">Patterns to read <output id="readNeed" for="need"></output>
+        <input id="need" type="range" min="2" max="4" step="1" value="2" aria-describedby="needHelp">
+      </label>
+      <p class="hint" id="needHelp">2 is fastest. With 3 or 4, more of the code must agree before it is accepted, and a scan takes longer.</p>
       <div class="actions"><button class="primary" id="camera">Start camera</button><button id="import">Open video</button></div>
       <input type="file" accept="video/*" id="file" hidden>
       <p class="hint">Camera frames stay in this browser. Still photos, Orbit codes and ordinary QR codes won’t work.</p>

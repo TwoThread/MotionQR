@@ -12,10 +12,11 @@
 //     reversed. Slots showing the same pattern are added up, so a poor image
 //     gets clearer with time instead of waiting for one lucky pair.
 //  5. Two different patterns with a valid checksum, from the same ID and in
-//     the right order in time, give the ID.
+//     the right order in time, give the ID. The reader can be asked to see
+//     more of them (`need`) agree on it first.
 import { FLOW } from "./field.js";
 import { locate } from "./pose.js";
-import { CELLS, PATTERNS, SLOT_MS, parsePattern, recover } from "./format.js";
+import { CELLS, MIN_PATTERNS, PATTERNS, SLOT_MS, parsePattern, recover } from "./format.js";
 
 const CLOCKS = 8;
 const SPOT = 0.095; // radius of a spot, in surface radii
@@ -151,7 +152,9 @@ class Clock {
 }
 
 export class SpaceReader {
-  constructor() {
+  /** `need`: how many different patterns must agree on an ID, 2 to 4. */
+  constructor(need = MIN_PATTERNS) {
+    this.need = need;
     this.reset();
   }
 
@@ -192,14 +195,15 @@ export class SpaceReader {
         if (!packet) continue;
         this.detected = now;
         this.target = pose;
-        const key = this.collect(packet, now);
-        if (key) return { key, count: 2, total: 2 };
-        result = { key: null, count: 1, total: 2 };
+        const { id, count } = this.collect(packet, now);
+        if (count >= this.need) return { key: id, count, total: this.need };
+        result = { key: null, count: Math.max(count, result?.count ?? 0), total: this.need };
       }
     }
     return result;
   }
 
+  /** Keep a pattern. Returns {id, count}: the ID it supports and how many different patterns agree. */
   collect(packet, now) {
     this.packets = this.packets.filter(old => now - old.now < KEEP_MS);
     packet.now = now;
@@ -208,14 +212,19 @@ export class SpaceReader {
     // second half of the cycle (see travel.js).
     const second = packet.inverted ^ (packet.index & 1);
     packet.phase = packet.start - (packet.index + PATTERNS * second) * SLOT_MS;
+    const agree = new Map(); // ID -> numbers of the patterns behind it
     for (const old of this.packets) {
       const cycle = CYCLE * SLOT_MS;
       const drift = ((packet.phase - old.phase) % cycle + 1.5 * cycle) % cycle - cycle / 2;
       if (Math.abs(drift) > 0.6 * SLOT_MS) continue;
       const id = recover(packet, old);
-      if (id) return id;
+      if (!id) continue;
+      if (!agree.has(id)) agree.set(id, new Set([packet.index]));
+      agree.get(id).add(old.index);
     }
     if (!this.packets.some(old => old.index === packet.index && old.group === packet.group && old.start === packet.start)) this.packets.push(packet);
-    return null;
+    let best = { id: null, count: 1 };
+    for (const [id, seen] of agree) if (seen.size > best.count) best = { id, count: seen.size };
+    return best;
   }
 }
