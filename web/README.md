@@ -19,6 +19,8 @@ Vercel as a static site plus one serverless function.
 
 Open `/orbit` to design an animated personal code and scan it with the Orbit reader. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
 
+Open `/space` for a faster version of Orbit's particle codes. See the [Space guide](space/README.md).
+
 ## Nova code
 
 `/nova` shows the single-use token as a soft, slowly turning cloud of blue
