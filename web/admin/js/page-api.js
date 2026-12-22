@@ -14,7 +14,9 @@ function create(scopes, ctx) {
   }));
 }
 
-const example = (title, text, code) => h("section", { class: "example" }, h("h3", {}, title), h("p", {}, text), h("div", { class: "code" }, h("pre", { tabindex: 0 }, code), iconButton("copy", "Copy", () => copy(code))));
+// On a phone a long line goes on below, a little to the right, and breaks after a slash or a comma.
+const lines = code => code.split("\n").map(line => h("span", {}, line.replace(/(\w\/|,)/g, "$1\n").split("\n").flatMap(part => [part, h("wbr")]), "\n"));
+const example = (title, text, code) => h("section", { class: "example" }, h("h3", {}, title), h("p", {}, text), h("div", { class: "code" }, h("pre", { tabindex: 0 }, lines(code)), iconButton("copy", "Copy", () => copy(code))));
 const call = (method, path, body) => `curl ${method === "POST" ? "-X POST " : ""}${location.origin}/api/v1/${path} \\\n  -H "Authorization: Bearer $MOTIONQR_KEY"${body ? ` \\\n  -H "Content-Type: application/json" \\\n  -d '${JSON.stringify(body)}'` : ""}`;
 
 export async function apiPage(ctx) {
