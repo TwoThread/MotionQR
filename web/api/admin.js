@@ -11,6 +11,7 @@ export default endpoint(async ctx => {
   if (Object.hasOwn(openOps, ctx.op)) return openOps[ctx.op](ctx);
   if (ctx.session?.stage !== "full") throw new Refusal(401, "signed_out");
   await limit(`admin:${ctx.admin.id}`, 600, 60);
+  if (ctx.admin.mustChange && ctx.op !== "me.firstPassword") throw new Refusal(403, "new_password");
   if (Object.hasOwn(ownOps, ctx.op)) return ownOps[ctx.op](ctx);
   if (!ctx.admin.totp && (await settings()).requireMfa) throw new Refusal(403, "mfa_setup");
   return perform(ctx);
