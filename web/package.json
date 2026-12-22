@@ -4,6 +4,8 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/dev.mjs",
+    "demo": "node scripts/dev.mjs --demo",
+    "admin-reset": "node scripts/admin-reset.mjs",
     "test": "node --test test/*.test.mjs"
   },
   "engines": { "node": ">=20" }
