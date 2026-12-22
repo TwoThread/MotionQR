@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import handler from "../api/token.js";
 import telemetry from "../api/telemetry.js";
+import sample from "../api/sample.js";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const port = Number(process.env.PORT) || 3000;
@@ -18,6 +19,7 @@ http
     const url = new URL(req.url, "http://localhost");
     if (url.pathname === "/api/token") return handler(req, res);
     if (url.pathname === "/api/telemetry") return telemetry(req, res);
+    if (url.pathname === "/api/sample") return sample(req, res);
     let p = url.pathname === "/" ? "/index.html" : url.pathname;
     if (!path.extname(p)) p += ".html"; // like cleanUrls on Vercel
     const file = path.join(root, p);
