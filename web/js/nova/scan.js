@@ -186,6 +186,26 @@ function drawOverlay(view, area, w, h) {
   }
 }
 
+// Diagnostic sample: only when the person presses "שלח דגימה". Records what
+// the reader is given (the analysis square, N x N) for SAMPLE_FRAMES frames
+// and sends it to /api/sample, so a failed read can be replayed exactly.
+const SAMPLE_FRAMES = 60;
+let sample = null; // {frames, start} while recording
+
+function recordSample(t) {
+  sample.frames.push({ t: Math.round(t - sample.start), roi: !!roi, jpeg: scratch.toDataURL("image/jpeg", 0.85) });
+  $("sample").textContent = `מקליט… ${Math.round((100 * sample.frames.length) / SAMPLE_FRAMES)}%`;
+  if (sample.frames.length < SAMPLE_FRAMES) return;
+  const body = JSON.stringify({ session: diag.session, camera: diag.camera, frames: sample.frames });
+  sample = null;
+  $("sample").textContent = "שולח…";
+  fetch("/api/sample", { method: "POST", headers: { "Content-Type": "application/json" }, body })
+    .then((r) => r.json())
+    .then((r) => ($("sample").textContent = r.id ? `נשלח ✓ (${r.id})` : "השליחה נכשלה"))
+    .catch(() => ($("sample").textContent = "השליחה נכשלה"))
+    .finally(() => setTimeout(() => ($("sample").textContent = "שלח דגימה"), 4000));
+}
+
 function processFrame() {
   const w = video.videoWidth, h = video.videoHeight;
   if (!w) return;
@@ -193,6 +213,7 @@ function processFrame() {
   const area = roi ?? fullView(w, h);
   g.drawImage(video, area.x, area.y, area.side, area.side, 0, 0, N, N);
   const pixels = g.getImageData(0, 0, N, N).data;
+  if (sample) recordSample(t0);
   const t1 = performance.now();
   const { view, token, waiting } = reader.push(pixels, N, t1);
   const t2 = performance.now();
@@ -309,6 +330,7 @@ $("start").addEventListener("click", async () => {
     video.loop = false;
     await video.play();
     $("start").classList.add("hidden");
+    if (DIAG) $("sample").classList.remove("hidden");
     show(HINTS.none, "info");
     diagStart();
     loop();
@@ -317,7 +339,13 @@ $("start").addEventListener("click", async () => {
   }
 });
 
-if (DIAG) $("info").textContent = "אבחון פעיל: נתוני זמנים בלבד (בלי תמונות) נשלחים לשרת. לכיבוי: ?diag=0";
+if (DIAG) $("info").textContent = "אבחון פעיל: נתוני זמנים נשלחים לשרת (בלי תמונות, אלא אם לוחצים \"שלח דגימה\"). לכיבוי: ?diag=0";
+
+// "שלח דגימה": two seconds of what the scanner sees, sent only on this press.
+$("sample").addEventListener("click", () => {
+  if (sample || !video.videoWidth) return;
+  sample = { frames: [], start: performance.now() };
+});
 
 // Read a clip filmed with the phone (useful to test without a live screen).
 $("file").addEventListener("change", async () => {
