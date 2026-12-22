@@ -40,7 +40,7 @@ function entries() {
 }
 
 export async function activityPage(ctx) {
-  const holder = h("div", {});
+  const holder = h("div", { class: "stacked" });
   const show = async which => {
     if (which === "entries") {
       const { list, node } = entries();
