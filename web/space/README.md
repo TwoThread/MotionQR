@@ -64,7 +64,9 @@ server's answer, not on what a phone shows.
 - `travel.js`, `field.js`, `art.js`: the motion, the geometry and the drawing.
 - `pose.js`: finds the surface in a frame and isolates the light of its dots.
 - `reader.js`: turns 64 light levels per frame into patterns and the ID.
-- `camera.js`: feeds camera frames, zooming in on a small, distant code.
+- `camera.js`: zooms in on small codes and retries the outline in the blue
+  channel when soft focus makes Night hard to see in grayscale. It reuses
+  the last successful channel and reads each frame only once.
 - `studio.js`, `index.html`, `space.css`: the page.
 - `secure.js`: fetches signed codes for the display; `../api/_space.js` makes and checks them.
 - `vault.js`: optional encrypted notes, unchanged from Orbit.

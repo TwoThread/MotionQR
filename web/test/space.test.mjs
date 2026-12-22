@@ -7,6 +7,7 @@ import { grayscale } from "../js/common.js";
 import { draw as drawOrbit } from "../js/orbit/art.js";
 import { driftPhases } from "../js/orbit/drift-format.js";
 import { DEFAULT, MOTIONS, draw } from "../space/art.js";
+import { SpaceCamera } from "../space/camera.js";
 import { CELLS, PATTERNS, PATTERNS_PER_SECOND, newId, parsePattern, patterns, recover } from "../space/format.js";
 import { SpaceReader } from "../space/reader.js";
 import { travel } from "../space/travel.js";
@@ -132,6 +133,44 @@ for (const [name, camera, options] of [
   test(`reads through a simulated camera: ${name}`, () => {
     const time = scan(camera, options);
     assert.ok(time !== null && time < 1.5, String(time));
+  });
+}
+
+// A phone sees the canvas at half size, with the dots spread out by soft
+// focus. Average a patch of the display for each camera pixel, keeping RGB.
+function filmColor(pixels, x, y) {
+  const out = new Uint8ClampedArray(4 * N * N);
+  for (let v = 4; v < N - 4; v += 2) for (let u = 4; u < N - 4; u += 2) {
+    const p = 4 * ((N / 4 + y + v / 2) * N + N / 4 + x + u / 2);
+    for (let c = 0; c < 3; c++) {
+      let sum = 0;
+      for (let j = v - 4; j < v + 4; j++) {
+        for (let i = u - 4; i < u + 4; i++) sum += pixels[4 * (j * N + i) + c];
+      }
+      out[p + c] = 8 + 0.85 * sum / 64;
+    }
+    out[p + 3] = 255;
+  }
+  return out;
+}
+
+for (const shape of ["Night", "Cloud"]) {
+  test(`live camera reads a softly focused ${shape} code`, () => {
+    const camera = new SpaceCamera(), g = screen(), frames = patterns(id);
+    const video = { videoWidth: N, videoHeight: N, readyState: 2 };
+    let data, result;
+    const scratch = {
+      width: N, height: N,
+      getContext: () => ({ drawImage() {}, getImageData: () => ({ data }) }),
+    };
+    for (let i = 0; i < 30; i++) {
+      const t = i / 30;
+      draw(g, frames, { ...DEFAULT, shape }, 1.19 + t);
+      data = filmColor(g.pixels, Math.round(4 * Math.sin(5 * t)), Math.round(3 * Math.cos(4 * t)));
+      result = camera.poll(video, scratch, t * 1000);
+      if (result?.key) break;
+    }
+    assert.equal(result?.key, id);
   });
 }
 

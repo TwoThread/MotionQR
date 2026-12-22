@@ -1,7 +1,16 @@
 import { framePixels, grayscale } from "../js/common.js";
+import { locate } from "./pose.js";
 import { SpaceReader } from "./reader.js";
 
 const SIZE = 480;
+
+// Night's strongest signal is blue, which contributes only 11% to luma.
+// Soft focus can erase the outline in grayscale while it is still clear here.
+function blueChannel(pixels) {
+  const blue = new Uint8Array(pixels.length / 4);
+  for (let i = 0; i < blue.length; i++) blue[i] = pixels[4 * i + 2];
+  return blue;
+}
 
 // Keep the video preview full-size. Once a small silhouette is found,
 // sample its region directly from the camera's higher-resolution frame.
@@ -11,6 +20,7 @@ export class SpaceCamera {
   lastRead = -Infinity;
   lastFrame = null;
   previous = null;
+  channel = grayscale;
 
   constructor(need) {
     this.reader = new SpaceReader(need);
@@ -48,8 +58,21 @@ export class SpaceCamera {
     }
     this.previous = words;
     this.lastFrame = now;
-    const result = this.reader.push(grayscale(pixels), SIZE, now);
-    const { target, pose } = this.reader;
+    // Stay on the last successful channel. Only retry a missed outline,
+    // and feed the motion reader at most once per camera frame.
+    let gray = this.channel(pixels);
+    let pose = locate(gray, SIZE);
+    if (!pose) {
+      const alternate = this.channel === grayscale ? blueChannel : grayscale;
+      gray = alternate(pixels);
+      pose = locate(gray, SIZE);
+      if (pose) {
+        this.channel = alternate;
+        this.reader.cut(); // Brightness is not comparable across channels.
+      }
+    }
+    const result = this.reader.push(gray, SIZE, now, pose);
+    const { target } = this.reader;
     this.target = target && region ? {
       x: region.x * SIZE + target.x * region.size,
       y: region.y * SIZE + target.y * region.size,

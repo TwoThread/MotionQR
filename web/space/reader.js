@@ -173,10 +173,8 @@ export class SpaceReader {
     for (const { clocks } of this.views) for (const clock of clocks) clock.cut();
   }
 
-  /** Feed a grayscale frame (it is modified). Returns null or {key, count, total}. */
-  push(gray, n, now) {
-    const pose = locate(gray, n);
-    this.pose = pose;
+  /** Feed a raw grayscale frame, or the modified frame and pose from locate(). */
+  push(gray, n, now, pose = locate(gray, n)) {
     if (now - this.seen > LOST_MS) this.reset();
     this.pose = pose;
     if (!pose) {
