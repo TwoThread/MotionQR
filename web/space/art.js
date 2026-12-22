@@ -5,6 +5,42 @@ export const DEFAULT = { shape: "Cloud", motion: "Orbit", speed: 1 };
 export const SHAPES = ["Cloud", "Night"];
 export const MOTIONS = ["Orbit", "Bloom", "Wave"];
 
+// The original dot colors at full density (204), from shadow to highlight.
+export const PALETTES = {
+  Cloud: { start: "#33a5ef", end: "#3381da", background: "#ffffff" },
+  Night: { start: "#412fcc", end: "#21b4cc", background: "#000000" },
+};
+
+function rgb(hex) {
+  const value = parseInt(hex.slice(1), 16);
+  return [value >> 16, (value >> 8) & 255, value & 255];
+}
+
+// Match the scanner's grayscale weights. Gradients crossing the background
+// brightness have a region where dots disappear entirely.
+export function lowContrast({ start, end, background }) {
+  const luma = hex => {
+    const [r, g, b] = rgb(hex);
+    return (77 * r + 150 * g + 29 * b) / 256;
+  };
+  const bg = luma(background), a = luma(start) - bg, b = luma(end) - bg;
+  return a * b <= 0 || Math.min(Math.abs(a), Math.abs(b)) < 60;
+}
+
+// Blend only after overlapping dots have accumulated. The blue byte stores
+// total density and the red byte stores the share from the gradient's end.
+function colorize(data, colors) {
+  const bg = rgb(colors.background);
+  const delta = hex => rgb(hex).map((v, i) => (v - bg[i]) / 204);
+  const start = delta(colors.start), end = delta(colors.end);
+  for (let i = 0; i < data.length; i += 4) {
+    const b = Math.min(data[i], data[i + 2]), a = data[i + 2] - b;
+    data[i] = bg[0] + a * start[0] + b * end[0];
+    data[i + 1] = bg[1] + a * start[1] + b * end[1];
+    data[i + 2] = bg[2] + a * start[2] + b * end[2];
+  }
+}
+
 const { sin, cos, sqrt } = Math;
 const buffers = new WeakMap();
 let surface, cloudSurface;
@@ -62,6 +98,7 @@ export function draw(g, frames, design, seconds, time = seconds * design.speed) 
     vy[i] = offsets[i] * FLOW[i].dy;
   }
   const cloud = design.shape !== "Night";
+  const colors = design.colors?.[design.shape];
   const points = cloud ? (cloudSurface ??= buildSurface(true)) : (surface ??= buildSurface());
   const data = image.data;
   new Uint32Array(data.buffer).fill(0xff000000);
@@ -91,8 +128,8 @@ export function draw(g, frames, design, seconds, time = seconds * design.speed) 
     const strength = (0.23 + 0.77 * light) * (0.6 + 0.4 * depth);
     // Cloud accumulates ink density. Invert it once after all grains overlap.
     const blue = cloud ? 106 + 77 * strength : 110 + 80 * strength;
-    const green = blue * (cloud ? 0.44 + 0.18 * light : 0.23 + 0.65 * light);
-    const red = blue * (cloud ? 0.08 + 0.10 * light : 0.32 - 0.16 * light);
+    const green = colors ? 0 : blue * (cloud ? 0.44 + 0.18 * light : 0.23 + 0.65 * light);
+    const red = colors ? blue * light : blue * (cloud ? 0.08 + 0.10 * light : 0.32 - 0.16 * light);
     const base = (1.60 + 0.60 * strength + 0.16 * depth) * scale * (0.68 + 0.32 * radius) + 0.53;
     // Depth changes the apparent area gradually. Limit the radius and
     // peak emission even where the folds overlap.
@@ -113,7 +150,9 @@ export function draw(g, frames, design, seconds, time = seconds * design.speed) 
       }
     }
   }
-  if (cloud) {
+  if (colors) {
+    colorize(data, colors);
+  } else if (cloud) {
     for (let i = 0; i < data.length; i += 4) {
       const b = data[i + 2];
       data[i + 2] = 255 - data[i];

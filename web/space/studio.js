@@ -1,6 +1,6 @@
 // Space Studio: design, export and scan Space codes. Based on Orbit Studio.
 import { SpaceCamera } from "./camera.js";
-import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
+import { DEFAULT, draw, SHAPES, MOTIONS, PALETTES, lowContrast } from "./art.js";
 import { MIN_PATTERNS, PATTERNS, newId, patterns, validId } from "./format.js";
 import { SpaceReader } from "./reader.js";
 import { SecureCodes } from "./secure.js";
@@ -57,7 +57,43 @@ function repaint() {
   draw(g, frames, design, seconds, motionTime);
 }
 
+function palette() {
+  return design.colors?.[design.shape] ?? PALETTES[design.shape];
+}
+
+function syncColors() {
+  const colors = palette();
+  for (const key of Object.keys(colors)) {
+    $(key).value = $(key + "Hex").value = colors[key];
+  }
+  $("gradientPreview").style.background = `linear-gradient(90deg, ${colors.start}, ${colors.end})`;
+  $("contrast").hidden = !lowContrast(colors);
+}
+
+function setColors(colors) {
+  design.colors ??= {};
+  const defaults = PALETTES[design.shape];
+  if (Object.keys(defaults).every(key => colors[key] === defaults[key])) delete design.colors[design.shape];
+  else design.colors[design.shape] = colors;
+  syncColors();
+  repaint();
+}
+
+for (const key of Object.keys(PALETTES.Cloud)) {
+  const picker = $(key), hex = $(key + "Hex");
+  picker.oninput = () => setColors({ ...palette(), [key]: picker.value });
+  hex.onfocus = () => hex.select();
+  hex.oninput = () => {
+    const value = hex.value.replace(/^#/, "").toLowerCase();
+    if (/^[0-9a-f]{6}$/.test(value)) setColors({ ...palette(), [key]: "#" + value });
+  };
+  hex.onblur = () => { hex.value = palette()[key]; };
+  hex.onkeydown = e => { if (e.key === "Enter") hex.blur(); };
+}
+$("resetColors").onclick = () => setColors(PALETTES[design.shape]);
+
 function sync() {
+  syncColors();
   $("speed").value = design.speed;
   for (const key of ["shape", "motion"]) {
     for (const btn of $(key).children) btn.setAttribute("aria-pressed", String(design[key] === btn.value));

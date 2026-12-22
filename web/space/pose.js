@@ -218,9 +218,8 @@ function isolate(gray, n, { low, high, w, STEP }, white, noise) {
       const { i, u } = column[x];
       const background = line[i] * (1 - u) + line[i + 1] * u;
       const value = gain * (gray[p] - background) - floor;
-      // Far darker than any dot on a white screen: the room or a bezel.
-      if (white && gray[p] < 0.3 * background) gray[p] = 0;
-      else gray[p] = value < 0 ? 0 : value > 255 ? 255 : value;
+      // Dots can be pure black. Let outline reject flat screen edges.
+      gray[p] = value < 0 ? 0 : value > 255 ? 255 : value;
     }
   }
   return Math.abs(gain);
@@ -276,10 +275,12 @@ function outline(gray, n, pose, texture) {
       if (value > 19 && value - low > texture) count++;
       else count = 0;
       if (count >= 2) {
-        // A straight screen edge has no moving texture just inside it.
+        // A colored canvas can be bright enough to look like a dot at
+        // its border. Require texture just inside the edge as well.
         const m = Math.round(pose.y + (d - 4) * y) * n + Math.round(pose.x + (d - 4) * x);
         const inner = Math.max(gray[m], gray[m + 1], gray[m - 1], gray[m - n], gray[m + n]);
-        if (inner < 19) continue;
+        const innerLow = Math.min(gray[m], gray[m + 1], gray[m - 1], gray[m - n], gray[m + n]);
+        if (inner < 19 || inner - innerLow < texture * 0.5) continue;
         samples.push({ x: u, y: v, a, d });
         break;
       }

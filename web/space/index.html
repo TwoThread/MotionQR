@@ -24,8 +24,26 @@
     <section id="designer">
       <div class="eyebrow">SPACE &nbsp; / &nbsp; 01</div>
       <h1>Make your mark.</h1>
-      <p id="description">Your ID shapes the motion of the whole surface. Any two of its four patterns are enough to read it, about a quarter of a second of video.</p>
+      <p id="description">Your ID shapes the motion. A scan needs just two of the four moving patterns.</p>
       <fieldset><legend>Look</legend><div id="shape" class="options"></div></fieldset>
+      <div class="palette">
+        <fieldset>
+          <legend>Dot gradient</legend>
+          <div id="gradient">
+            <div class="color"><input type="color" id="start" aria-label="Gradient start"><input id="startHex" aria-label="Gradient start hex" maxlength="7" spellcheck="false"></div>
+            <div class="color"><input type="color" id="end" aria-label="Gradient end"><input id="endHex" aria-label="Gradient end hex" maxlength="7" spellcheck="false"></div>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend>Background</legend>
+          <div class="color"><input type="color" id="background" aria-label="Background color"><input id="backgroundHex" aria-label="Background hex" maxlength="7" spellcheck="false"></div>
+        </fieldset>
+      </div>
+      <div class="color-tools">
+        <span id="gradientPreview" aria-hidden="true"></span>
+        <button id="resetColors">Reset colors</button>
+      </div>
+      <p id="contrast" role="status" hidden>Low contrast may prevent scanning. Keep both dot colors much lighter or much darker than the background.</p>
       <fieldset><legend>Movement</legend><div id="motion" class="options"></div></fieldset>
       <label class="speed">Speed <output id="readSpeed" for="speed"></output>
         <input id="speed" type="range" min="0.6" max="1.6" step="0.1" value="1">

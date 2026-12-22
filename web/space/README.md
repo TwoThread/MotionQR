@@ -5,6 +5,18 @@ keeps the look, a folded surface of moving particles, and changes what the
 motion carries and how it is read. Open `/space` to design, export and scan;
 `/space#scan` opens the scanner and `/space#night` the dark version.
 
+## Colors
+
+In Design, choose the two dot gradient colors and a solid background with
+the swatches or six-digit hex fields. The gradient follows the moving folds.
+Cloud and Night keep separate palettes. Save design remembers both in this
+browser. Export video uses the current look. Reset colors restores just
+the selected look.
+
+For easier scanning, keep both ends of the gradient much lighter or much
+darker than the background. The contrast warning is a guide. Try Test scan
+and check the result on a phone before sharing it.
+
 ## What changed from Orbit
 
 | | Orbit (Drift, Cloud) | Space |
@@ -64,8 +76,8 @@ server's answer, not on what a phone shows.
 - `travel.js`, `field.js`, `art.js`: the motion, the geometry and the drawing.
 - `pose.js`: finds the surface in a frame and isolates the light of its dots.
 - `reader.js`: turns 64 light levels per frame into patterns and the ID.
-- `camera.js`: zooms in on small codes and retries the outline in the blue
-  channel when soft focus makes Night hard to see in grayscale. It reuses
+- `camera.js`: zooms in on small codes and retries the outline using the
+  brightest channel at each pixel when grayscale loses the dots. It reuses
   the last successful channel and reads each frame only once.
 - `studio.js`, `index.html`, `space.css`: the page.
 - `secure.js`: fetches signed codes for the display; `../api/_space.js` makes and checks them.

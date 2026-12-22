@@ -6,7 +6,7 @@ import { test } from "node:test";
 import { grayscale } from "../js/common.js";
 import { draw as drawOrbit } from "../js/orbit/art.js";
 import { driftPhases } from "../js/orbit/drift-format.js";
-import { DEFAULT, MOTIONS, draw } from "../space/art.js";
+import { DEFAULT, MOTIONS, PALETTES, draw, lowContrast } from "../space/art.js";
 import { SpaceCamera } from "../space/camera.js";
 import { CELLS, PATTERNS, PATTERNS_PER_SECOND, newId, parsePattern, patterns, recover } from "../space/format.js";
 import { SpaceReader } from "../space/reader.js";
@@ -154,8 +154,13 @@ function filmColor(pixels, x, y) {
   return out;
 }
 
-for (const shape of ["Night", "Cloud"]) {
-  test(`live camera reads a softly focused ${shape} code`, () => {
+const customColors = {
+  Cloud: { start: "#7e22ce", end: "#c2410c", background: "#fff5dc" },
+  Night: { start: "#fe6179", end: "#fbd06a", background: "#180d2c" },
+};
+
+for (const shape of ["Night", "Cloud"]) for (const colors of [undefined, customColors]) {
+  test(`live camera reads a softly focused ${shape} code with ${colors ? "custom" : "default"} colors`, () => {
     const camera = new SpaceCamera(), g = screen(), frames = patterns(id);
     const video = { videoWidth: N, videoHeight: N, readyState: 2 };
     let data, result;
@@ -165,7 +170,7 @@ for (const shape of ["Night", "Cloud"]) {
     };
     for (let i = 0; i < 30; i++) {
       const t = i / 30;
-      draw(g, frames, { ...DEFAULT, shape }, 1.19 + t);
+      draw(g, frames, { ...DEFAULT, shape, colors }, 1.19 + t);
       data = filmColor(g.pixels, Math.round(4 * Math.sin(5 * t)), Math.round(3 * Math.cos(4 * t)));
       result = camera.poll(video, scratch, t * 1000);
       if (result?.key) break;
@@ -173,6 +178,46 @@ for (const shape of ["Night", "Cloud"]) {
     assert.equal(result?.key, id);
   });
 }
+
+test("custom gradients and backgrounds preserve the ID in both looks", () => {
+  const colors = customColors;
+  const g = screen(), frames = patterns(id);
+  for (const shape of ["Cloud", "Night"]) {
+    const design = { ...DEFAULT, shape, colors };
+    draw(g, frames, design, 1);
+    const background = colors[shape].background.slice(1).match(/../g).map(hex => parseInt(hex, 16));
+    assert.deepEqual([...g.pixels.slice(0, 4)], [...background, 255]);
+    assert.equal(lowContrast(colors[shape]), false);
+    assert.notEqual(scan({}, design), null);
+  }
+});
+
+test("black dots on white are retained even with Night geometry", () => {
+  const colors = { Night: { start: "#000000", end: "#000000", background: "#ffffff" } };
+  assert.notEqual(scan({}, { shape: "Night", colors }), null);
+});
+
+test("the gradient spans both selected colors and reset restores the original drawing", () => {
+  const g = screen(), frames = patterns(id);
+  draw(g, frames, DEFAULT, 1);
+  const original = g.pixels.slice();
+  const colors = { Cloud: { start: "#ff0000", end: "#00ff00", background: "#000000" } };
+  draw(g, frames, { ...DEFAULT, colors }, 1);
+  let red = false, green = false;
+  for (let i = 0; i < g.pixels.length; i += 4) {
+    if (g.pixels[i] > 240) red = true;
+    if (g.pixels[i + 1] > 240) green = true;
+  }
+  assert.ok(red && green);
+  draw(g, frames, { ...DEFAULT, colors: {} }, 1);
+  assert.deepEqual(g.pixels, original);
+});
+
+test("warn about faint dots and gradients crossing the background brightness", () => {
+  for (const palette of Object.values(PALETTES)) assert.equal(lowContrast(palette), false);
+  assert.ok(lowContrast({ start: "#000000", end: "#ffffff", background: "#888888" }));
+  assert.ok(lowContrast({ start: "#bbbbbb", end: "#eeeeee", background: "#ffffff" }));
+});
 
 test("asking for more patterns waits until that many agree", () => {
   const times = [2, 3, 4].map(need => scan({}, { need }));

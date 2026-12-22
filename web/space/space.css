@@ -35,6 +35,33 @@ input, textarea { display: block; width: 100%; margin-top: 7px; font-size: 16px;
 fieldset, .speed { border: 0; padding: 0; margin: 17px 0 0; }
 .options { margin-top: 7px; }
 #shape { display: grid; grid-template-columns: repeat(2, 1fr); }
+.palette, #gradient { display: grid; gap: 8px; }
+.palette { grid-template-columns: 2fr 1fr; }
+.palette fieldset { min-width: 0; }
+#gradient { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.color { display: flex; align-items: center; margin-top: 7px; border: 1px solid var(--line); border-radius: 10px; background: #161a25; }
+.color:focus-within { border-color: var(--mint); }
+.color input { border: 0; margin: 0; padding: 0; background: none; }
+.color input[type=color] { width: 42px; height: 42px; flex: none; padding: 8px; cursor: pointer; }
+.color input::-webkit-color-swatch-wrapper { padding: 0; }
+.color input::-webkit-color-swatch { border: 1px solid #ffffff40; border-radius: 6px; }
+.color input::-moz-color-swatch { border: 1px solid #ffffff40; border-radius: 6px; }
+.color input:last-child { min-width: 0; font: 13px ui-monospace, monospace; text-transform: uppercase; }
+.color-tools { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; align-items: center; margin-top: 5px; }
+#gradientPreview { height: 6px; border-radius: 3px; }
+#resetColors { justify-self: end; background: none; border: 0; padding: 3px 0; font-size: 13px; color: var(--mint); }
+#resetColors:hover { text-decoration: underline; }
+#contrast { font-size: 13px; color: #ffcc89; margin: 5px 0 0; }
+.palette ~ fieldset { margin-top: 8px; }
+@media(max-width: 400px) {
+  .palette, #gradient, .color-tools { gap: 5px; }
+  .color input[type=color] { width: 32px; height: 38px; padding: 8px 5px; }
+  .color input:last-child { font-size: 12px; }
+}
+@media(max-width: 350px) {
+  .palette { grid-template-columns: 1fr; }
+  .palette fieldset + fieldset { margin-top: 6px; }
+}
 .options button { padding-inline: 4px; }
 output { float: right; color: var(--mint); font-variant-numeric: tabular-nums; }
 input[type=range] { accent-color: var(--mint); padding: 0; margin: 10px 0 0; }

@@ -4,12 +4,15 @@ import { SpaceReader } from "./reader.js";
 
 const SIZE = 480;
 
-// Night's strongest signal is blue, which contributes only 11% to luma.
-// Soft focus can erase the outline in grayscale while it is still clear here.
-function blueChannel(pixels) {
-  const blue = new Uint8Array(pixels.length / 4);
-  for (let i = 0; i < blue.length; i++) blue[i] = pixels[4 * i + 2];
-  return blue;
+// Soft focus can erase saturated dots in grayscale. Keep the brightest
+// channel per pixel (blue for the original Night palette) so a gradient
+// can change hue without losing the outline.
+function brightestChannel(pixels) {
+  const light = new Uint8Array(pixels.length / 4);
+  for (let i = 0, p = 0; i < light.length; i++, p += 4) {
+    light[i] = Math.max(pixels[p], pixels[p + 1], pixels[p + 2]);
+  }
+  return light;
 }
 
 // Keep the video preview full-size. Once a small silhouette is found,
@@ -63,7 +66,7 @@ export class SpaceCamera {
     let gray = this.channel(pixels);
     let pose = locate(gray, SIZE);
     if (!pose) {
-      const alternate = this.channel === grayscale ? blueChannel : grayscale;
+      const alternate = this.channel === grayscale ? brightestChannel : grayscale;
       gray = alternate(pixels);
       pose = locate(gray, SIZE);
       if (pose) {
