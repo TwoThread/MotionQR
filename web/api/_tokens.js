@@ -25,6 +25,11 @@ function signingKey() {
   return crypto.randomBytes(32);
 }
 const SECRET = signingKey();
+export const SIGNING_KEY_SET = Boolean(process.env.TOKEN_SECRET);
+
+/** Full HMAC-SHA256 of `body` with the server's key. */
+export const sign = (body) => crypto.createHmac("sha256", SECRET).update(body).digest();
+export const sameBytes = (a, b) => a.length === b.length && crypto.timingSafeEqual(a, b);
 
 const REDIS_URL = process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const REDIS_TOKEN = process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
