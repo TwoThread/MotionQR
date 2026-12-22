@@ -25,6 +25,12 @@ export async function put(kind, record) {
   await one("HSET", kind, record.id, JSON.stringify(saved));
   return saved;
 }
+/** Store many records in few requests, so that a big group fits within the lock's time. */
+export async function putAll(kind, records) {
+  for (let i = 0; i < records.length; i += 500) {
+    await one("HSET", kind, ...records.slice(i, i + 500).flatMap(record => [record.id, JSON.stringify({ ...record, rev: (record.rev ?? 0) + 1 })]));
+  }
+}
 export const remove = (kind, ...ids) => ids.length ? one("HDEL", kind, ...ids) : 0;
 export function fresh(record, rev) {
   if (record.rev !== rev) throw conflict();

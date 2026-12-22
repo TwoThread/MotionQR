@@ -3,7 +3,7 @@
 import { lowContrast } from "../../space/art.js";
 import { INVITE_S, RESET_S, makeLink, needSudo, publicAdmin } from "./auth.js";
 import { newId, newToken, sha256 } from "./crypto.js";
-import { all, audit, dailyCounts, exclusive, fresh, get, lastSeen, mapOf, need, put, readLog, remove, saveSettings, settings } from "./data.js";
+import { all, audit, dailyCounts, exclusive, fresh, get, lastSeen, mapOf, need, put, putAll, readLog, remove, saveSettings, settings } from "./data.js";
 import { Refusal, conflict, forbidden, invalid } from "./errors.js";
 import { SCOPES } from "./keys.js";
 import { coversPerson, coversScreen, decide } from "./policy.js";
@@ -74,10 +74,8 @@ export async function savePerson(ctx, input) {
 }
 
 async function dropFromRules(field, list, ids) {
-  for (const rule of await all("rules")) {
-    const kept = rule[field][list].filter(id => !ids.includes(id));
-    if (kept.length !== rule[field][list].length) await put("rules", { ...rule, [field]: { ...rule[field], [list]: kept } });
-  }
+  const touched = (await all("rules")).filter(rule => rule[field][list].some(id => ids.includes(id)));
+  await putAll("rules", touched.map(rule => ({ ...rule, [field]: { ...rule[field], [list]: rule[field][list].filter(id => !ids.includes(id)) } })));
 }
 
 const DESIGN = { name: "Cloud", shape: "Cloud", motion: "Orbit", speed: 1, colors: { start: "#33a5ef", end: "#3381da", background: "#ffffff" }, title: "", subtitle: "" };
@@ -218,7 +216,7 @@ const WRITES = {
   }],
   "designs.delete": ["screens.write", async ctx => {
     const design = await need("designs", check.id(ctx.input));
-    for (const screen of await all("screens")) if (screen.designId === design.id) await put("screens", { ...screen, designId: null });
+    await putAll("screens", (await all("screens")).filter(({ designId }) => designId === design.id).map(screen => ({ ...screen, designId: null })));
     await remove("designs", design.id);
     await audit(ctx.admin, "designs.delete", design.name, "", ctx.ip);
   }],
@@ -243,7 +241,7 @@ const WRITES = {
         throw error;
       }
     });
-    await one("HSET", "people", ...people.flatMap(person => [person.id, JSON.stringify({ ...person, rev: 1 })]));
+    await putAll("people", people);
     await audit(ctx.admin, "people.import", "", String(people.length), ctx.ip);
     return { count: people.length };
   }],
@@ -276,7 +274,7 @@ const WRITES = {
   }],
   "groups.delete": ["rules.write", async ctx => {
     const group = await need("groups", check.id(ctx.input));
-    for (const person of await all("people")) if (person.groups.includes(group.id)) await put("people", { ...person, groups: person.groups.filter(id => id !== group.id) });
+    await putAll("people", (await all("people")).filter(({ groups }) => groups.includes(group.id)).map(person => ({ ...person, groups: person.groups.filter(id => id !== group.id) })));
     await dropFromRules("who", "groups", [group.id]);
     await remove("groups", group.id);
     await audit(ctx.admin, "groups.delete", group.name, "", ctx.ip);
