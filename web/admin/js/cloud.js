@@ -28,16 +28,18 @@ function start() {
   requestAnimationFrame(tick);
 }
 
-/** A canvas showing `design`. It moves all the time, or only under the pointer. */
-export function cloud(design, { size = 320, hover = false, label = "" } = {}) {
+/** A canvas showing `design`. It moves all the time, or only under the pointer,
+    after `rest` milliseconds, so that a page can come in without the work of drawing it. */
+export function cloud(design, { size = 320, hover = false, rest = 0, label = "" } = {}) {
   const node = h("canvas", { width: size, height: size, class: "cloud", ...(label ? { role: "img", "aria-label": label } : { "aria-hidden": "true" }) });
   const g = node.getContext("2d"), frames = patterns(newId());
   let art = toArt(design), over = false;
-  const offset = Math.random() * 20;
+  const from = performance.now() + rest;
+  let time = Math.random() * 20; // runs only while it moves, so it goes on from where it stood
   const self = {
     node, last: 0,
-    moving: () => !still.matches && (!hover || over) && node.checkVisibility(),
-    paint(now) { self.last = now; draw(g, frames, art, now / 1000 + offset); },
+    moving: () => !still.matches && performance.now() > from && (!hover || over) && node.checkVisibility(),
+    paint(now) { time += Math.min(now - self.last, 60) / 1000; self.last = now; draw(g, frames, art, time); },
     show(next) { art = toArt(next); self.paint(performance.now()); },
   };
   if (hover) for (const [name, value] of [["pointerenter", true], ["pointerleave", false]]) node.addEventListener(name, () => { over = value; });

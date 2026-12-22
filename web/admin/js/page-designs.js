@@ -83,7 +83,7 @@ function editDesign(record, ctx) {
   ], "Save design", async values => {
     await api("designs.save", { ...design, name: values.name, ...(record && { id: record.id, rev: record.rev }) });
     box.close();
-    toast("Design saved. Screens change with their next code.");
+    toast("Design saved. Screens change within seconds.");
     ctx.refresh();
   }, record && button("Delete", { kind: "quiet-danger", onclick: () => confirmDialog(`Delete ${record.name}?`, "Screens that use it go back to the default design.", "Delete", async () => { await api("designs.delete", { id: record.id }); box.close(); ctx.refresh(); }) }))), { wide: true });
   update();
@@ -96,6 +96,6 @@ export async function designsPage(ctx) {
     designs.length ? h("div", { class: "design-grid" }, designs.map(design => {
       const used = screens.filter(({ designId }) => designId === design.id).length, face = h("div", { class: "face" }, cloud(design, { size: 300, hover: true }).node);
       face.style.background = design.colors.background;
-      return h(write ? "button" : "div", { ...(write && { type: "button", onclick: () => editDesign(design, ctx) }), class: "card design" }, face, h("strong", {}, design.name), h("small", {}, used ? `On ${count(used, "screen")}` : "Not in use"));
+      return h(write ? "button" : "div", { ...(write && { type: "button", onclick: () => editDesign(design, ctx) }), class: "card design", "data-key": design.id }, face, h("strong", {}, design.name), h("small", {}, used ? `On ${count(used, "screen")}` : "Not in use"));
     })) : h("div", { class: "card" }, empty("Make the codes yours", "Screens use the blue cloud until you choose a design.", add()))];
 }

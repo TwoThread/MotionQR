@@ -54,13 +54,16 @@ password is then in the function's log.
 
 ## A scan
 
-1. `/door` asks the server for a code: 64 random bits, valid for 20 seconds.
+1. `/door` asks the server for a code: 64 random bits. It is replaced after
+   20 seconds, or the time set for all screens in Settings or for one screen
+   (10 to 300), and the server accepts it for 3 seconds more.
    The store remembers which screen it was made for.
 2. `/pass` reads the moving code and signs it with a key that cannot be
    exported from that phone's browser.
 3. The server checks the signature, takes the code out of the store (this
    succeeds once), applies the rules and writes the entry down.
-4. `/door` learns the answer, shows it and gets the next code.
+4. `/door` learns the answer, shows it above the code and gets the next code.
+   The same dots carry on with it, so the change is not visible.
 
 An electric lock must act on the server's answer, never on what a phone shows.
 
@@ -113,7 +116,7 @@ To show a code you made: `draw(context, patterns(code), design, seconds)` from
 What is not:
 
 - Someone who relays live video of a screen to the person holding the pass can
-  open that door within the 20 seconds.
+  open that door while the code lasts. Shorter times leave less room for it.
 - Whoever holds an unlocked phone with a pass can use it.
 - Whoever controls the server, or the store's credentials, can change everything.
 
@@ -121,8 +124,9 @@ What is not:
 
 - One organisation per deployment, up to 10,000 people and 10,000 screens.
   Lists are read whole, so expect slower pages near those numbers.
-- A display asks every second whether its code was used. With a paid Redis such
-  as Upstash that is about 180,000 commands a day for each open display.
+- On our own server a display's question whether its code was used is answered
+  the moment that happens. On Vercel it asks every second: with a paid Redis
+  such as Upstash that is about 500,000 commands a day for each open display.
 - The optical reading of custom colours is tested with simulated cameras only.
 
 ## Files

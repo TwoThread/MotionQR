@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { h, icon } from "./dom.js";
+import { rise } from "./motion.js";
 import { REASONS, busy, button, confirmDialog, count, dialog, empty, field, form, input, pageHead, picker, segmented, select, tag, toast, toggle, zone } from "./ui.js";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -53,6 +54,7 @@ function checker({ people, screens }) {
   ], "Check", async values => {
     const { ok, reason, rule, rules } = await api("rules.check", values);
     result.replaceChildren(h("div", { class: `verdict ${ok ? "good" : "bad"}` }, icon(ok ? "check" : "close", 18), h("p", {}, h("b", {}, ok ? `Yes, by “${rule}”. ` : `No. ${REASONS[reason]}. `), !ok && rules.length ? `Rules that cover them here: ${rules.map(item => `${item.name} (${item.enabled ? whenText(item) : "off"})`).join("; ")}` : "")));
+    rise(result.firstChild);
   }), result);
 }
 
@@ -62,7 +64,7 @@ export async function rulesPage(ctx) {
   const add = () => write && button("New rule", { mark: "plus", kind: "primary", onclick: () => editRule(null, data, ctx) });
   const flip = rule => busy(async () => { const { id, rev, name, who, where, days, from, to } = rule; await api("rules.save", { id, rev, name, who, where, days, from, to, enabled: !rule.enabled }); ctx.refresh(); });
   return [pageHead("Access rules", "Every door is closed to everyone unless a rule here opens it.", add()),
-    h("div", { class: "rules-layout" }, h("div", { class: "rule-list" }, rules.length ? rules.map(rule => h("article", { class: `card rule ${rule.enabled ? "" : "off"}` },
+    h("div", { class: "rules-layout" }, h("div", { class: "rule-list" }, rules.length ? rules.map(rule => h("article", { "data-key": rule.id, class: `card rule ${rule.enabled ? "" : "off"}` },
       h("header", {}, h("h2", {}, rule.name), rule.enabled ? tag("On", "good") : tag("Off")),
       h("dl", {}, h("div", {}, h("dt", {}, icon("user", 16), "Who"), h("dd", {}, rule.who.all ? "Everyone" : listText([...names(groups, rule.who.groups), ...names(people, rule.who.people)]) || "Nobody left")),
         h("div", {}, h("dt", {}, icon("door", 16), "Where"), h("dd", {}, rule.where.all ? "Every screen" : listText([...rule.where.sites.map(site => `All of ${site}`), ...names(screens, rule.where.screens)]) || "No screens left")), h("div", {}, h("dt", {}, icon("clock", 16), "When"), h("dd", {}, whenText(rule)))),

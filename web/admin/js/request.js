@@ -9,6 +9,7 @@ const TEXT = {
 const REASON = {
   required: "This is required.", too_long: "This is too long.", invalid: "This is not valid.", wrong: "This is not correct.", taken: "This is already in use.", too_short: "Use at least 12 characters.",
   weak: "Too easy to guess. Avoid your name, email and common words.", before_start: "The end is before the start.", low_contrast: "These colours are too close in brightness to scan.",
+  out_of_range: "Choose between 10 and 300 seconds.",
   same_time: "The end must differ from the start.", own_mfa_first: "Turn it on for your own account first.",
 };
 

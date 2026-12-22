@@ -5,6 +5,7 @@ import { sphereGradient } from "./sphere.js";
 import { MIN_PATTERNS, PATTERNS, newId, patterns, validId } from "./format.js";
 import { SpaceReader } from "./reader.js";
 import { SecureCodes } from "./secure.js";
+import { Stream } from "./travel.js";
 import { seal, unseal } from "./vault.js";
 import { framePixels, grayscale, redeem } from "../js/common.js";
 
@@ -349,7 +350,8 @@ const secure = new SecureCodes({
   show(token) {
     if (view !== "secure") return;
     blank = !token;
-    if (token) frames = patterns(token);
+    if (token && frames instanceof Stream) frames.change(patterns(token), seconds);
+    else if (token) frames = new Stream(patterns(token));
     repaint();
   },
   report(event, { scans, demo }) {

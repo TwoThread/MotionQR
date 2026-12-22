@@ -5,6 +5,7 @@
 // at the same moment only one gets it. Guessing one of 2^64 values within its
 // few seconds is hopeless, also because callers are rate limited.
 import crypto from "node:crypto";
+import { EventEmitter } from "node:events";
 import { get } from "./data.js";
 import { one, run } from "./redis.js";
 
@@ -24,6 +25,12 @@ export async function issueCode({ screenId = null, reference = "", ttl = CODE_TT
   return { code, payload: PREFIX + code, expiresAt, expiresIn: ttl * 1000 };
 }
 
+/** Withdraw a code that its screen stops showing early. */
+export async function dropCode(code, screenId) {
+  const found = JSON.parse((await one("GET", `code:${code}`)) ?? "null");
+  if (found && found.screenId === screenId) await one("DEL", `code:${code}`);
+}
+
 /** Take a code out of use. { state: "ok" | "already_used" | "unknown", ... } */
 export async function claimCode(code) {
   const [found, used] = await run(["GETDEL", `code:${code}`], ["GET", `used:${code}`]);
@@ -32,9 +39,35 @@ export async function claimCode(code) {
   return { state: "ok", reference, screen: screenId ? await get("screens", screenId) : null, screenId };
 }
 
+const endings = new EventEmitter().setMaxListeners(0); // codes used through this process
+
 /** Tell whoever shows the code how it ended. */
-export const finishCode = (code, result) => one("SET", `used:${code}`, JSON.stringify(result), "EX", 120);
-export const codeResult = async code => JSON.parse((await one("GET", `used:${code}`)) ?? "null");
+export async function finishCode(code, result) {
+  await one("SET", `used:${code}`, JSON.stringify(result), "EX", 120);
+  endings.emit(code);
+}
+const codeResult = async code => JSON.parse((await one("GET", `used:${code}`)) ?? "null");
+
+/**
+ * How a code ended, or null. Waits up to `ms` for it, so that a door learns of
+ * a scan at once. On Vercel another process may see the scan: no waiting there.
+ */
+export async function awaitResult(code, ms) {
+  if (!ms || process.env.VERCEL) return codeResult(code);
+  let wake, timer;
+  const ended = new Promise(done => { wake = done; });
+  endings.once(code, wake); // before looking, or a scan in between is missed
+  try {
+    const result = await codeResult(code);
+    if (result) return result;
+    timer = setTimeout(wake, ms);
+    await ended;
+    return await codeResult(code);
+  } finally {
+    clearTimeout(timer);
+    endings.off(code, wake);
+  }
+}
 
 export async function codeState(code) {
   const [found, used] = await run(["GET", `code:${code}`], ["GET", `used:${code}`]);

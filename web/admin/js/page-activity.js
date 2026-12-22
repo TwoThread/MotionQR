@@ -1,5 +1,6 @@
 import { api } from "./api.js";
 import { h } from "./dom.js";
+import { cascade, enter } from "./motion.js";
 import { REASONS, avatar, busy, button, dateTime, empty, input, pageHead, saveCsv, segmented, statusTag, table, toast } from "./ui.js";
 
 const AUDIT = {
@@ -18,9 +19,11 @@ function growing(caption, columns, load, none) {
   const more = async (reset, before) => {
     const mine = ++asked, page = await load(before);
     if (mine !== asked) return;
+    const seen = reset ? 0 : items.length;
     items = reset ? page.items : [...items, ...page.items];
     const rows = table(caption, columns, items, null, Infinity);
     holder.replaceChildren(items.length ? rows : page.next ? h("p", { class: "hint" }, "Nothing in the newest entries.") : empty(...none), page.next ? h("div", { class: "actions centre" }, button("Load more", { onclick: busy(() => more(false, page.next)) })) : "");
+    if (holder.isConnected) cascade([...holder.querySelectorAll("tbody tr")].slice(seen), 0, 25);
   };
   return { holder, reload: () => more(true) };
 }
@@ -53,5 +56,6 @@ export async function activityPage(ctx) {
     }
   };
   await show("entries");
-  return [pageHead("Activity", "Every scan, and every change made in the dashboard. Neither can be edited.", ctx.can("audit.read") && segmented("Log", [["entries", "Entries"], ["audit", "Audit log"]], "entries", value => show(value).catch(error => toast(error.message, "bad")))), holder];
+  const change = async which => { await show(which); enter(holder); };
+  return [pageHead("Activity", "Every scan, and every change made in the dashboard. Neither can be edited.", ctx.can("audit.read") && segmented("Log", [["entries", "Entries"], ["audit", "Audit log"]], "entries", value => change(value).catch(error => toast(error.message, "bad")))), holder];
 }

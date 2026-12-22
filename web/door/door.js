@@ -1,26 +1,57 @@
-// The display by a door. It shows a code from the server, asks whether it was
-// used, shows the answer for a moment and swaps in the next code.
+// The display by a door. It shows a code from the server and learns when it was
+// used. The same dots then carry the next code, while the answer to the scan
+// stands above them, so the next person can scan right away.
 import { icon } from "/admin/js/dom.js";
 import { send } from "/admin/js/request.js";
 import { draw } from "/space/art.js";
 import { patterns } from "/space/format.js";
+import { Stream } from "/space/travel.js";
 
-const POLL_MS = 1000, EARLY_MS = 3000, RESULT_MS = 2200, RETRY_MS = 3000, CLOSED_MS = 5000;
+const POLL_MS = 1000, WAIT_MS = 5000, GREET_MS = 2800, RETRY_MS = 3000, CLOSED_MS = 5000;
 const $ = id => document.getElementById(id);
 const g = $("art").getContext("2d");
 const wait = ms => new Promise(done => setTimeout(done, ms));
-let shown = null; // { code, frames, art }
+let shown = null; // { stream, art }
+let greeting = null;
+
+// A slow device gets a smaller picture, once, rather than a jerky one.
+const SIZES = [640, 480], SLOW_MS = 12, SAMPLE = 30;
+let spent = 0, drawn = -SAMPLE; // the first drawings are slow everywhere
 
 function tick(now) {
-  if (shown) draw(g, shown.frames, shown.art, now / 1000);
+  if (shown) {
+    const from = performance.now();
+    draw(g, shown.stream, shown.art, now / 1000);
+    if (drawn >= 0) spent += performance.now() - from;
+    if (++drawn === SAMPLE && SIZES.length) {
+      if (spent > SLOW_MS * SAMPLE) {
+        g.canvas.width = g.canvas.height = SIZES.shift();
+        draw(g, shown.stream, shown.art, now / 1000);
+        spent = drawn = 0;
+      } else SIZES.length = 0;
+    }
+  }
   requestAnimationFrame(tick);
 }
 requestAnimationFrame(tick);
 
-function say(text, kind = "", mark) {
+/** The next code: on the dots that are already moving, if there are any. */
+function show(code, art) {
+  if (shown) shown.stream.change(patterns(code), performance.now() / 1000);
+  shown = { stream: shown?.stream ?? new Stream(patterns(code)), art };
+}
+
+function greet(text, kind = "", mark) {
+  clearTimeout(greeting);
+  $("screen").classList.toggle("greeted", Boolean(text));
+  $("greeting").className = kind;
+  $("greeting").replaceChildren(...(text ? [icon(mark, 40), Object.assign(document.createElement("span"), { textContent: text })] : []));
+  if (text) greeting = setTimeout(greet, GREET_MS);
+}
+
+function say(text, mark) {
   $("result").hidden = !text;
   $("screen").classList.toggle("quiet", Boolean(text));
-  $("result").className = kind;
   $("result").replaceChildren(...(text ? [mark && icon(mark, 80), text].filter(Boolean) : []));
 }
 
@@ -34,16 +65,14 @@ function dress({ design, name }) {
   return { shape: design.shape, motion: design.motion, speed: design.speed, colors: { [design.shape]: design.colors } };
 }
 
-/** Until the code was used or is about to expire. True when it was used. */
-async function watch(code, until) {
+/** Until the code was used, its time is over or the screen was changed in the dashboard. */
+async function watch({ code, version }, until) {
   while (performance.now() < until) {
-    await wait(POLL_MS);
-    const { state, ok, name } = await send("/api/access", "door.status", { code });
-    if (state !== "used") continue;
-    shown = null;
-    say(ok ? `Welcome${name ? `, ${name}` : ""}` : "Not allowed", ok ? "yes" : "no", ok ? "check" : "close");
-    await wait(RESULT_MS);
-    return;
+    const asked = performance.now();
+    const { state, ok, name } = await send("/api/access", "door.status", { code, version, wait: Math.min(WAIT_MS, until - asked) });
+    if (state === "used") return greet(ok ? `Welcome${name ? `, ${name}` : ""}` : "Not allowed", ok ? "" : "no", ok ? "check" : "close");
+    if (state === "changed") return;
+    await wait(Math.min(until, asked + POLL_MS) - performance.now()); // if the server answered at once
   }
 }
 
@@ -54,7 +83,7 @@ async function run() {
     try {
       await send("/api/access", "door.pair", { token });
     } catch (error) {
-      if (error.code !== "link_expired") return say("Could not connect. Open the link again.", "info", "warn");
+      if (error.code !== "link_expired") return say("Could not connect. Open the link again.", "warn");
     }
   }
   for (;;) {
@@ -64,18 +93,18 @@ async function run() {
       const art = dress(next);
       if (next.closed) {
         shown = null;
-        say(next.closed === "lockdown" ? "Entry is closed" : "This entrance is closed", "info", "lock");
+        say(next.closed === "lockdown" ? "Entry is closed" : "This entrance is closed", "lock");
         await wait(CLOSED_MS);
         continue;
       }
-      shown = { frames: patterns(next.code), art };
+      show(next.code, art);
       say("");
-      await watch(next.code, asked + next.expiresIn - EARLY_MS);
+      await watch(next, asked + 1000 * next.seconds);
     } catch (error) {
       if (!error.code) console.error(error);
       shown = null; // never leave a dead code on the screen
-      if (error.code === "not_paired") return say("This display is not connected. Create a link for it in the dashboard, under Screens.", "info", "link");
-      say("Reconnecting…", "info", "clock");
+      if (error.code === "not_paired") return say("This display is not connected. Create a link for it in the dashboard, under Screens.", "link");
+      say("Reconnecting…", "clock");
       await wait(RETRY_MS);
     }
   }
@@ -85,5 +114,5 @@ $("screen").addEventListener("click", () => (document.fullscreenElement ? docume
 const stayAwake = () => navigator.wakeLock?.request("screen").catch(() => {});
 document.addEventListener("visibilitychange", () => { if (!document.hidden) stayAwake(); });
 stayAwake();
-say("Connecting…", "info");
+say("Connecting…");
 run();

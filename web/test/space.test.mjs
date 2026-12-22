@@ -11,7 +11,7 @@ import { SpaceCamera } from "../space/camera.js";
 import { CELLS, PATTERNS, PATTERNS_PER_SECOND, newId, parsePattern, patterns, recover } from "../space/format.js";
 import { SpaceReader } from "../space/reader.js";
 import { drawSphere } from "../space/sphere.js";
-import { travel } from "../space/travel.js";
+import { Stream, travel } from "../space/travel.js";
 
 const N = 480;
 const id = "4201fa3c81bccc55";
@@ -109,6 +109,50 @@ test("the motion never jumps, also where it turns back and repeats", () => {
   for (let i = 1; i <= 2 * PATTERNS; i++) {
     const t = i / PATTERNS_PER_SECOND, left = read(t - 0.001), mid = read(t), right = read(t + 0.001);
     for (let j = 0; j < CELLS; j++) assert.ok(Math.abs(left[j] + right[j] - 2 * mid[j]) < 0.01);
+  }
+});
+
+test("one code flows into the next: nothing jumps, whenever the change comes", () => {
+  const codes = [id, "0123456789abcdef", "ffffffff00000000"].map(patterns), dt = 0.001;
+  for (const balanced of [false, true]) {
+    // How fast and how abruptly dots move while one code repeats.
+    const measure = (source, changes) => {
+      const out = [0, 1, 2].map(() => new Float32Array(CELLS));
+      let speed = 0, jerk = 0;
+      for (let i = 0; i < 5000; i++) {
+        const t = 1 + i * dt;
+        if (changes[0]?.at <= t) source.change(changes.shift().frames, t);
+        const [a, b, c] = [out[(i + 1) % 3], out[(i + 2) % 3], out[i % 3]];
+        travel(source, t, c, balanced);
+        if (i > 1) for (let j = 0; j < CELLS; j++) {
+          speed = Math.max(speed, Math.abs(c[j] - b[j]));
+          jerk = Math.max(jerk, Math.abs(c[j] + a[j] - 2 * b[j]));
+        }
+      }
+      return { speed, jerk };
+    };
+    const usual = measure(new Stream(codes[0]), []);
+    for (let k = 0; k < 8; k++) {
+      const { speed, jerk } = measure(new Stream(codes[0]), [{ at: 1.3 + k / 64, frames: codes[1] }, { at: 2.1 + k / 50, frames: codes[2] }]);
+      assert.ok(speed < 1.5 * usual.speed && jerk < 1.2 * usual.jerk, `${balanced} ${k}: ${speed / usual.speed} ${jerk / usual.jerk}`);
+    }
+  }
+});
+
+test("the next code reads within 0.6 s of the change, by a phone that already watched the old one", () => {
+  const old = "0123456789abcdef";
+  for (const shape of SHAPES) for (let k = 0; k < 4; k++) {
+    const g = screen(), reader = new SpaceReader(), rand = random(3 + k), stream = new Stream(patterns(old));
+    const swap = 0.5 + k * 0.045;
+    let read = null, changed = false;
+    for (let i = 0; i < 60 && read === null; i++) {
+      const t = i / 30;
+      if (!changed && t >= swap) { changed = true; stream.change(patterns(id), 1.19 + t); }
+      draw(g, stream, { ...DEFAULT, shape }, 1.19 + t);
+      const key = reader.push(film(g.pixels, {}, rand), N, 1000 * t)?.key;
+      if (key && key !== old) { assert.equal(key, id); read = t - swap; }
+    }
+    assert.ok(read !== null && read < 0.6, `${shape}: ${read}`);
   }
 });
 

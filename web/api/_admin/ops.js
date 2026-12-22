@@ -14,6 +14,7 @@ import * as check from "./validate.js";
 
 const MOST = { people: 10000, screens: 10000, groups: 200, rules: 500, designs: 100, keys: 50, admins: 200 };
 const LINK_S = 15 * 60, ENROLL_S = 48 * 3600, ONLINE_MS = 60e3;
+const CODE_SECONDS = { min: 10, max: 300 }; // how long a code stays on a screen
 
 async function room(kind, extra = 1) {
   if ((await one("HLEN", kind)) + extra > MOST[kind]) throw new Refusal(409, "too_many");
@@ -127,7 +128,7 @@ const READS = {
     };
   }],
 
-  "screens.list": ["screens.read", async () => ({ screens: await listScreens(), designs: (await all("designs")).sort(byName) })],
+  "screens.list": ["screens.read", async () => ({ screens: await listScreens(), designs: (await all("designs")).sort(byName), codeSeconds: (await settings()).codeSeconds })],
   "people.list": ["people.read", async () => ({ people: (await all("people")).sort(byName), groups: (await all("groups")).sort(byName) })],
   "rules.list": ["rules.read", async () => {
     const [rules, groups, people, screens] = await Promise.all(["rules", "groups", "people", "screens"].map(all));
@@ -182,6 +183,7 @@ const WRITES = {
     const saved = await store(ctx, "screens", before, {
       ...before, name: check.text(input, "name"), site: check.text(input, "site", { max: 60 }), note: check.text(input, "note", { min: 0, max: 200 }),
       status: check.choice(input, "status", ["active", "disabled"]), designId,
+      codeSeconds: input.codeSeconds == null ? null : check.whole(input, "codeSeconds", CODE_SECONDS), // null: as in the settings
     }, "screens.save");
     return publicScreen(saved, null);
   }],
@@ -370,7 +372,7 @@ const WRITES = {
     const { input, admin } = ctx;
     const before = await settings();
     if (!validZone(input.zone)) throw invalid("zone");
-    const next = { ...before, org: check.text(input, "org"), zone: input.zone, requireMfa: check.flag(input, "requireMfa"), retentionDays: check.choice(input, "retentionDays", [30, 90, 180, 365]) };
+    const next = { ...before, org: check.text(input, "org"), zone: input.zone, requireMfa: check.flag(input, "requireMfa"), retentionDays: check.choice(input, "retentionDays", [30, 90, 180, 365]), codeSeconds: check.whole(input, "codeSeconds", CODE_SECONDS) };
     if (next.requireMfa && !admin.totp) throw invalid("requireMfa", "own_mfa_first");
     await saveSettings(next);
     await audit(admin, "settings.save", "", changed(before, next), ctx.ip);
