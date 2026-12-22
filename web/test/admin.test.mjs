@@ -1,13 +1,12 @@
 // The dashboard's server: accounts, permissions, entry rules, doors, phones
-// and the external API. Runs in memory, or against a real Redis when
-// TEST_REDIS_REST is set to a REST proxy in front of one.
+// and the external API. Runs in memory, or against a real Redis, which it
+// EMPTIES, when TEST_REDIS_SOCKET names the socket of a throwaway one.
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { beforeEach, test } from "node:test";
+import { after, beforeEach, test } from "node:test";
 
-process.env.ADMIN_SETUP_KEY = "test-setup-key-that-is-long-enough-1";
 process.env.ADMIN_SECRET = "test-secret-that-is-long-enough-12345";
-if (process.env.TEST_REDIS_REST) Object.assign(process.env, { KV_REST_API_URL: process.env.TEST_REDIS_REST, KV_REST_API_TOKEN: "test" });
+if (process.env.TEST_REDIS_SOCKET) process.env.REDIS_SOCKET = process.env.TEST_REDIS_SOCKET;
 
 const { default: admin } = await import("../api/admin.js");
 const { default: access } = await import("../api/access.js");
@@ -16,14 +15,16 @@ const { default: verify } = await import("../api/v1/verify.js");
 const { default: peopleApi } = await import("../api/v1/people.js");
 const { default: entriesApi } = await import("../api/v1/entries.js");
 const { clearMemory, one } = await import("../api/_admin/redis.js");
+const { disconnect, transaction } = await import("../api/_admin/socket.js");
 const { matchTotp, newTotpSecret, totpCode } = await import("../api/_admin/crypto.js");
 const { decide } = await import("../api/_admin/policy.js");
 const { moment } = await import("../api/_admin/time.js");
 
 const flush = async () => {
-  if (process.env.TEST_REDIS_REST) await fetch(`${process.env.TEST_REDIS_REST}/flush`, { method: "POST" });
+  if (process.env.REDIS_SOCKET) await transaction(process.env.REDIS_SOCKET, [["FLUSHALL"]]);
   else clearMemory();
 };
+after(disconnect);
 beforeEach(flush);
 
 /** A browser: keeps cookies and sends what a page of our own would. */
@@ -52,9 +53,21 @@ class Browser {
 }
 
 const PASSWORD = "correct-horse-battery";
+/** Visit an empty dashboard and return the passwords it writes to the log. */
+async function firstVisit(visits = 1) {
+  const log = console.log, lines = [];
+  console.log = line => lines.push(line);
+  try {
+    await Promise.all(Array.from({ length: visits }, () => new Browser().ok("auth.state")));
+  } finally {
+    console.log = log;
+  }
+  return lines.map(line => /Password: (\S+)/.exec(line)[1]);
+}
 async function owner({ mfa = false } = {}) {
-  const me = new Browser();
-  await me.ok("auth.setup", { setupKey: process.env.ADMIN_SETUP_KEY, name: "Dana Owner", email: "dana@example.com", org: "Gym", password: PASSWORD });
+  const me = new Browser(), [password] = await firstVisit();
+  await me.ok("auth.login", { email: "admin", password });
+  await me.ok("me.firstPassword", { name: "Dana Owner", password: PASSWORD });
   const { secret } = await me.ok("me.mfaBegin");
   const { codes: recovery } = await me.ok("me.mfaEnable", { code: totpCode(secret, Math.floor(Date.now() / 30000)) });
   if (!mfa) await me.ok("settings.save", { org: "Gym", zone: "Asia/Jerusalem", requireMfa: false, retentionDays: 90 });
@@ -94,27 +107,43 @@ async function door() {
   return { boss, screen, maya, display: await screenFor(boss, screen.id), phone: await phoneFor(boss, maya.id) };
 }
 
-test("setup needs the key, and works only once", async () => {
-  const me = new Browser(), form = { name: "Dana", email: "dana@example.com", org: "Gym", password: PASSWORD };
-  assert.equal((await me.admin("auth.state")).data.stage, "setup");
-  assert.equal((await me.admin("auth.setup", { ...form, setupKey: "guess" })).error.field, "setupKey");
-  const both = await Promise.all([1, 2].map(() => new Browser().admin("auth.setup", { ...form, setupKey: process.env.ADMIN_SETUP_KEY })));
-  assert.deepEqual(both.map(({ status }) => status).sort(), [200, 409]);
+test("the first visit creates one owner, whose password must be replaced", async () => {
+  const passwords = await firstVisit(5);
+  assert.equal(passwords.length, 1, "five visits at once");
+  assert.deepEqual(await firstVisit(), [], "not again");
+  const me = new Browser();
+  assert.deepEqual(await me.ok("auth.state"), { stage: "login" }, "the page learns nothing");
+  await me.ok("auth.login", { email: "admin", password: passwords[0] });
+  assert.equal((await me.admin("auth.state")).data.stage, "new_password");
+  for (const op of ["people.list", "me.mfaBegin", "team.invite"]) assert.equal((await me.admin(op)).error.code, "new_password");
+  await me.ok("me.firstPassword", { name: "Dana", password: PASSWORD });
+  assert.equal((await new Browser().admin("auth.login", { email: "admin", password: passwords[0] })).error.code, "bad_login");
+  assert.equal((await me.admin("auth.state")).data.stage, "mfa_setup");
+  assert.equal((await me.admin("people.list")).error.code, "mfa_setup", "two-step verification comes before anything else");
 });
 
-test("two-step verification is demanded before anything else", async () => {
-  const me = new Browser();
-  await me.ok("auth.setup", { setupKey: process.env.ADMIN_SETUP_KEY, name: "Dana", email: "dana@example.com", org: "Gym", password: PASSWORD });
-  assert.equal((await me.admin("auth.state")).data.stage, "mfa_setup");
-  assert.equal((await me.admin("people.list")).error.code, "mfa_setup");
+test("a lost first password is replaced by the next deployment, but only before it was used", async () => {
+  const [lost] = await firstVisit();
+  process.env.VERCEL_DEPLOYMENT_ID = "next";
+  try {
+    const [password] = await firstVisit();
+    assert.equal((await new Browser().admin("auth.login", { email: "admin", password: lost })).error.code, "bad_login");
+    const me = new Browser();
+    await me.ok("auth.login", { email: "admin", password });
+    await me.ok("me.firstPassword", { name: "Dana", password: PASSWORD });
+    process.env.VERCEL_DEPLOYMENT_ID = "later";
+    assert.deepEqual(await firstVisit(), []);
+  } finally {
+    delete process.env.VERCEL_DEPLOYMENT_ID;
+  }
 });
 
 test("signing in: password, then a code that works once", async () => {
   const boss = await owner({ mfa: true });
   const me = new Browser();
-  assert.equal((await me.admin("auth.login", { email: "dana@example.com", password: "wrong" })).error.code, "bad_login");
+  assert.equal((await me.admin("auth.login", { email: "admin", password: "wrong" })).error.code, "bad_login");
   assert.equal((await me.admin("auth.login", { email: "nobody@example.com", password: "wrong" })).error.code, "bad_login");
-  await me.ok("auth.login", { email: "Dana@Example.com", password: PASSWORD });
+  await me.ok("auth.login", { email: "Admin", password: PASSWORD });
   assert.equal((await me.admin("people.list")).error.code, "signed_out", "a password alone opens nothing");
   const used = totpCode(boss.secret, Math.floor(Date.now() / 30000));
   assert.equal((await me.admin("auth.verify", { code: used })).error.reason, "wrong", "the code from enabling was used");
@@ -123,7 +152,7 @@ test("signing in: password, then a code that works once", async () => {
   assert.notEqual(me.cookies["__Host-mqadmin"], half, "the session id changes");
   await me.ok("people.list");
   const again = new Browser();
-  await again.ok("auth.login", { email: "dana@example.com", password: PASSWORD });
+  await again.ok("auth.login", { email: "admin", password: PASSWORD });
   assert.equal((await again.admin("auth.verify", { code: boss.recovery[0] })).status, 400, "a recovery code works once");
 });
 
@@ -142,10 +171,10 @@ test("guessing passwords is stopped", async () => {
   const thief = new Browser();
   thief.address = "10.6.6.6";
   const answers = [];
-  for (let i = 0; i < 9; i++) answers.push((await thief.admin("auth.login", { email: "dana@example.com", password: `guess-${i}` })).error.code);
+  for (let i = 0; i < 9; i++) answers.push((await thief.admin("auth.login", { email: "admin", password: `guess-${i}` })).error.code);
   assert.deepEqual(answers.slice(-2), ["bad_login", "rate_limited"]);
-  assert.equal((await thief.admin("auth.login", { email: "dana@example.com", password: PASSWORD })).status, 429);
-  await new Browser().ok("auth.login", { email: "dana@example.com", password: PASSWORD }); // others are not locked out
+  assert.equal((await thief.admin("auth.login", { email: "admin", password: PASSWORD })).status, 429);
+  await new Browser().ok("auth.login", { email: "admin", password: PASSWORD }); // others are not locked out
 });
 
 test("requests from other sites are refused", async () => {
@@ -324,7 +353,7 @@ test("there is always an owner", async () => {
   const boss = await owner();
   const second = await member(boss, "owner", "second@example.com");
   const { admins } = await boss.ok("team.list");
-  const [dana, other] = ["dana@example.com", "second@example.com"].map(email => admins.find(admin => admin.email === email));
+  const [dana, other] = ["admin", "second@example.com"].map(email => admins.find(admin => admin.email === email));
   const answers = await Promise.all([boss.admin("team.delete", { id: other.id }), second.admin("team.delete", { id: dana.id })]);
   assert.ok(answers.some(({ status }) => status === 200));
   assert.ok((await one("HLEN", "admins")) >= 1);
@@ -382,18 +411,18 @@ test("external API: people are matched by the other system's reference", async (
   assert.ok((await boss.ok("audit.list")).items.some(({ name }) => name === "API: CRM"));
 });
 
-test("a deployment with missing settings refuses everything", async () => {
-  const { ADMIN_SECRET } = process.env;
+test("a deployment without a database refuses everything", async () => {
+  const { REDIS_SOCKET } = process.env;
   process.env.VERCEL = "1";
-  process.env.ADMIN_SECRET = "short";
+  delete process.env.REDIS_SOCKET;
   try {
     const { status, error } = await new Browser().admin("auth.state");
     assert.equal(status, 503);
-    assert.ok(error.needs.includes("ADMIN_SECRET"));
+    assert.ok(error.needs.includes("Redis"));
     assert.equal((await rest(codes, "POST", { key: "x", body: {} })).status, 503);
   } finally {
     delete process.env.VERCEL;
-    process.env.ADMIN_SECRET = ADMIN_SECRET;
+    if (REDIS_SOCKET) process.env.REDIS_SOCKET = REDIS_SOCKET;
   }
 });
 

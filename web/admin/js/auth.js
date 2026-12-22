@@ -17,18 +17,17 @@ const secret = (name, label, props, hint) => field(name, label, input({ type: "p
 const PASSWORD_HINT = "At least 12 characters. A few unrelated words work well.";
 const reload = () => dispatchEvent(new Event("session-changed"));
 
-export const notConfigured = needs => layout("Almost there", "The server refuses to run until these settings exist. Add them to the project in Vercel, then redeploy.", h("ul", { class: "needs" }, needs.map(name => h("li", {}, h("code", {}, name === "Redis" ? "Upstash Redis" : name)))));
+export const notConfigured = needs => layout("Almost there", "The server needs a database before it can run. Connect it to the project in Vercel, under Storage, then redeploy.", h("ul", { class: "needs" }, needs.map(name => h("li", {}, h("code", {}, name === "Redis" ? "Upstash Redis" : name)))));
 
-export const setupPage = () => layout("Set up the dashboard", "Create the owner account. You need the setup key from the server's settings.", form([
-  secret("setupKey", "Setup key", { autocomplete: "off", maxlength: 256 }),
-  field("org", "Organisation", input({ maxlength: 80, autocomplete: "organization" })),
-  field("name", "Your name", input({ maxlength: 80, autocomplete: "name" })),
-  field("email", "Email", input({ type: "email", autocomplete: "username" })),
-  secret("password", "Password", {}, PASSWORD_HINT),
-], "Create account", async values => { await send("/api/admin", "auth.setup", values); reload(); }));
+/** The first sign-in: replace the password that was in the server's log. */
+export const newPasswordPage = () => layout("Choose your password", "It replaces the one-time password you signed in with.", form([
+  field("name", "Your name", input({ maxlength: 80, autocomplete: "name", autofocus: true })),
+  h("input", { type: "text", value: "admin", autocomplete: "username", hidden: true, readonly: true }),
+  secret("password", "New password", {}, PASSWORD_HINT),
+], "Save", async values => { await api("me.firstPassword", values); reload(); }));
 
 export const loginPage = () => layout("Welcome back", "Sign in to manage your screens and people.", form([
-  field("email", "Email", input({ type: "email", autocomplete: "username", autofocus: true })),
+  field("email", "Email or username", input({ autocomplete: "username", autocapitalize: "none", spellcheck: "false", autofocus: true })),
   secret("password", "Password", { autocomplete: "current-password" }),
 ], "Sign in", async values => { await send("/api/admin", "auth.login", values); reload(); }));
 

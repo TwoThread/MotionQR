@@ -4,9 +4,8 @@
 // its hash. It ends after 30 idle minutes, after 12 hours, and at once when
 // the account is suspended, changes role or password, or signs out everywhere
 // (each of those raises the account's `epoch`).
-import { setupKey } from "./config.js";
-import { checkPassword, hashPassword, matchTotp, newId, newRecoveryCodes, newToken, newTotpSecret, same, seal, sha256, unseal } from "./crypto.js";
-import { all, audit, exclusive, get, need, put, remove, saveSettings, settings } from "./data.js";
+import { checkPassword, hashPassword, matchTotp, newId, newRecoveryCodes, newToken, newTotpSecret, readablePassword, seal, sha256, unseal } from "./crypto.js";
+import { all, audit, exclusive, get, need, put, remove, settings } from "./data.js";
 import { Refusal, invalid } from "./errors.js";
 import { clearLimit, cookie, limit, setCookie } from "./http.js";
 import { one, run } from "./redis.js";
@@ -62,7 +61,7 @@ export const publicAdmin = ({ id, email: mail, name, role, status, totp, created
 
 export const newAdmin = async ({ mail, name, role, secret }) => ({
   id: newId(), email: mail, name, role, status: "active", password: await hashPassword(secret),
-  totp: null, totpStep: 0, recovery: [], epoch: 1, createdAt: Date.now(), lastLoginAt: null,
+  mustChange: false, totp: null, totpStep: 0, recovery: [], epoch: 1, createdAt: Date.now(), lastLoginAt: null,
 });
 
 /** Make a link secret. Only its hash is stored, and it works once. */
@@ -85,36 +84,50 @@ async function spendCode(admin, code) {
   return admin.recovery.includes(hash) ? { ...admin, recovery: admin.recovery.filter(other => other !== hash) } : null;
 }
 
+// ---- the first account ----
+
+/**
+ * With no accounts yet, make the owner "admin" with a random password and
+ * write it to the server's log, which only the site's operator can read. It
+ * must be replaced at the first sign-in. If it got lost before that, the next
+ * deployment makes a new one.
+ */
+async function firstOwner() {
+  const release = process.env.VERCEL_DEPLOYMENT_ID ?? "local";
+  const waiting = JSON.parse((await one("GET", "first-owner")) ?? "null");
+  if (waiting ? waiting.release === release : await one("HLEN", "admins")) return;
+  await exclusive(async () => {
+    const now = JSON.parse((await one("GET", "first-owner")) ?? "null");
+    const known = now && (await get("admins", now.id));
+    if (now ? now.release === release || !known : await one("HLEN", "admins")) return;
+    const secret = readablePassword();
+    const owner = known ? { ...signOutEverywhere(known), password: await hashPassword(secret) }
+      : { ...(await newAdmin({ mail: "admin", name: "Admin", role: "owner", secret })), mustChange: true };
+    await put("admins", owner);
+    await one("SET", "first-owner", JSON.stringify({ id: owner.id, release }));
+    await audit(owner, "setup");
+    console.log(`Dashboard owner created. Username: admin  Password: ${secret}  (choose a new one at the first sign-in)`);
+  });
+}
+
 // ---- before signing in ----
 
 export const openOps = {
   async "auth.state"(ctx) {
     const { admin, session } = ctx;
-    if (!admin) return { stage: (await one("HLEN", "admins")) ? "login" : "setup" };
+    if (!admin) {
+      await firstOwner();
+      return { stage: "login" };
+    }
     if (session.stage !== "full") return { stage: "mfa" };
+    if (admin.mustChange) return { stage: "new_password" };
     const { org, zone, requireMfa } = await settings();
     return { stage: requireMfa && !admin.totp ? "mfa_setup" : "in", me: publicAdmin(admin), recoveryLeft: admin.recovery.length, permissions: permissionsOf(admin.role), org, zone };
   },
 
-  /** The first owner. Works only while there are no accounts, and only with the setup key. */
-  async "auth.setup"(ctx) {
-    const { input, ip } = ctx;
-    await limit(`setup:${ip}`, 10, 900);
-    if (!same(typed(input, "setupKey"), setupKey())) throw invalid("setupKey", "wrong");
-    const name = text(input, "name"), mail = email(input), org = text(input, "org");
-    const secret = password(input, { name, email: mail });
-    await exclusive(async () => {
-      if (await one("HLEN", "admins")) throw new Refusal(409, "already_set_up");
-      const owner = await put("admins", await newAdmin({ mail, name, role: "owner", secret }));
-      await saveSettings({ ...(await settings()), org });
-      await audit(owner, "setup", "", "", ip);
-      await startSession(ctx, owner, "full");
-    });
-  },
-
   async "auth.login"(ctx) {
     const { input, ip } = ctx;
-    const mail = email(input), secret = typed(input, "password");
+    const mail = text(input, "email", { max: 160 }).toLowerCase(), secret = typed(input, "password");
     // Per address and account, per address, and per account from everywhere.
     const pair = `login:${sha256(`${ip}|${mail}`)}`;
     await limit(`login-ip:${ip}`, 40, 900);
@@ -189,7 +202,7 @@ export const openOps = {
     await exclusive(async () => {
       if (!(await takeLink("reset", input))) throw badLink();
       const admin = signOutEverywhere(await need("admins", known.id));
-      await put("admins", { ...admin, password: hash, ...(reset.clearMfa && { totp: null, recovery: [] }) });
+      await put("admins", { ...admin, password: hash, mustChange: false, ...(reset.clearMfa && { totp: null, recovery: [] }) });
       await audit(admin, "password.reset", "", "", ip);
     });
     // Sign in afterwards as usual, so two-step verification still applies.
@@ -213,6 +226,20 @@ async function confirmPassword({ admin, input, ip }, field = "password") {
 }
 
 export const ownOps = {
+  /** Replaces the password from the log. Only right after signing in with it. */
+  async "me.firstPassword"(ctx) {
+    needSudo(ctx);
+    const { admin, input, ip } = ctx;
+    if (!admin.mustChange) throw new Refusal(409, "conflict");
+    const name = text(input, "name");
+    const hash = await hashPassword(password(input, { name, email: admin.email }));
+    await exclusive(async () => {
+      await saveAndContinue(ctx, { ...signOutEverywhere(await need("admins", admin.id)), name, password: hash, mustChange: false });
+      await one("DEL", "first-owner");
+    });
+    await audit({ ...admin, name }, "password.changed", "", "", ip);
+  },
+
   async "me.confirm"(ctx) {
     await confirmPassword(ctx);
     const { hash, ...session } = ctx.session;
