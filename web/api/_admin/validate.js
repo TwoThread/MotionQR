@@ -31,6 +31,13 @@ export function choice(input, field, options) {
   return input[field];
 }
 
+export function whole(input, field, { min, max }) {
+  const value = input[field];
+  if (!Number.isInteger(value)) throw invalid(field);
+  if (value < min || value > max) throw invalid(field, "out_of_range");
+  return value;
+}
+
 export function flag(input, field) {
   if (typeof input[field] !== "boolean") throw invalid(field);
   return input[field];

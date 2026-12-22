@@ -14,6 +14,7 @@ const { default: codes } = await import("../api/v1/codes.js");
 const { default: verify } = await import("../api/v1/verify.js");
 const { default: peopleApi } = await import("../api/v1/people.js");
 const { default: entriesApi } = await import("../api/v1/entries.js");
+const { awaitResult, finishCode, issueCode } = await import("../api/_admin/codes.js");
 const { clearMemory, one } = await import("../api/_admin/redis.js");
 const { disconnect, transaction } = await import("../api/_admin/socket.js");
 const { matchTotp, newTotpSecret, totpCode } = await import("../api/_admin/crypto.js");
@@ -71,7 +72,7 @@ async function owner({ mfa = false } = {}) {
   await me.ok("me.firstPassword", { name: "Dana Owner", password: PASSWORD });
   const { secret } = await me.ok("me.mfaBegin");
   const { codes: recovery } = await me.ok("me.mfaEnable", { code: totpCode(secret, Math.floor(Date.now() / 30000)) });
-  if (!mfa) await me.ok("settings.save", { org: "Gym", zone: "Asia/Jerusalem", requireMfa: false, retentionDays: 90 });
+  if (!mfa) await me.ok("settings.save", { org: "Gym", zone: "Asia/Jerusalem", requireMfa: false, retentionDays: 90, codeSeconds: 20 });
   return Object.assign(me, { secret, recovery });
 }
 async function member(boss, role, email = `${role}@example.com`) {
@@ -253,6 +254,16 @@ test("every look of the Space page can be saved as a design", async () => {
   assert.equal((await boss.admin("designs.save", { ...design, shape: "Cube", colors: PALETTES.Cloud })).error.field, "shape");
 });
 
+test("a door that waits hears of a scan at once, and of nothing after its wait", async () => {
+  const slow = 3000, code = (await issueCode({ screenId: "s" })).code;
+  const asked = performance.now(), waiting = awaitResult(code, slow);
+  setTimeout(() => finishCode(code, { ok: true, name: "Maya", screenId: "s" }), 60);
+  assert.equal((await waiting).name, "Maya");
+  assert.ok(performance.now() - asked < slow / 2);
+  assert.equal((await awaitResult(code, slow)).ok, true, "a scan before the question counts too");
+  assert.equal(await awaitResult((await issueCode({})).code, 50), null);
+});
+
 test("names are cleaned and bad input is refused", async () => {
   const boss = await owner();
   assert.equal((await boss.ok("people.save", person({ name: "  Ma\u202Eya \u0000 B " }))).name, "Ma ya B");
@@ -308,8 +319,8 @@ test("a scan at the door: refused without a rule, allowed with one, once", async
   const next = async () => (await display.access("door.code")).data.code;
   assert.deepEqual((await phone.scan(await next())).data, { ok: false, reason: "no_rule", screen: "Front" });
   await boss.ok("rules.save", { name: "Maya", ...ALWAYS, who: { all: false, groups: [], people: [maya.id] }, where: EVERYWHERE });
-  const code = await next();
-  assert.equal((await display.access("door.status", { code })).data.state, "waiting");
+  const { code, version } = (await display.access("door.code")).data;
+  assert.equal((await display.access("door.status", { code, version })).data.state, "waiting");
   const scans = await Promise.all(Array.from({ length: 6 }, () => phone.scan(code)));
   assert.equal(scans.filter(({ data }) => data.ok).length, 1, "one of six scans at the same moment");
   assert.deepEqual((await display.access("door.status", { code })).data, { state: "used", ok: true, name: "Maya" });
@@ -320,6 +331,28 @@ test("a scan at the door: refused without a rule, allowed with one, once", async
   const { days, totals } = await boss.ok("overview");
   assert.equal(days.at(-1).ok, 1);
   assert.equal(totals.online, 1);
+});
+
+test("the time a code lasts: for all screens, for one, and enforced by the server", async () => {
+  const { boss, screen, display, phone } = await door();
+  const ask = async () => (await display.access("door.code")).data;
+  const lasts = async code => (JSON.parse(await one("GET", `code:${code}`)).expiresAt - Date.now()) / 1000;
+  const general = { org: "Gym", zone: "Asia/Jerusalem", requireMfa: false, retentionDays: 90 };
+  const first = await ask();
+  assert.equal(first.seconds, 20);
+  assert.ok(Math.abs(await lasts(first.code) - 23) < 1);
+  await boss.ok("settings.save", { ...general, codeSeconds: 60 });
+  assert.equal((await display.access("door.status", first)).data.state, "changed", "the screen learns of it at once");
+  assert.equal((await phone.scan(first.code)).data.reason, "unknown", "and the code it showed is withdrawn");
+  const { rev } = (await boss.ok("screens.list")).screens[0];
+  const save = codeSeconds => boss.admin("screens.save", { id: screen.id, rev, name: "Front", site: "North", status: "active", codeSeconds });
+  assert.equal((await ask()).seconds, 60);
+  for (const bad of [9, 301, 20.5, "30", NaN]) assert.equal((await save(bad)).error.field, "codeSeconds");
+  assert.equal((await save(10)).status, 200);
+  const own = await ask();
+  assert.equal(own.seconds, 10);
+  assert.ok(Math.abs(await lasts(own.code) - 13) < 1);
+  assert.equal((await boss.admin("settings.save", { ...general, codeSeconds: 5 })).error.reason, "out_of_range");
 });
 
 test("a stranger's signature opens nothing and does not burn the code", async () => {

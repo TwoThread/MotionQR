@@ -83,7 +83,7 @@ function editDesign(record, ctx) {
   ], "Save design", async values => {
     await api("designs.save", { ...design, name: values.name, ...(record && { id: record.id, rev: record.rev }) });
     box.close();
-    toast("Design saved. Screens change with their next code.");
+    toast("Design saved. Screens change within seconds.");
     ctx.refresh();
   }, record && button("Delete", { kind: "quiet-danger", onclick: () => confirmDialog(`Delete ${record.name}?`, "Screens that use it go back to the default design.", "Delete", async () => { await api("designs.delete", { id: record.id }); box.close(); ctx.refresh(); }) }))), { wide: true });
   update();

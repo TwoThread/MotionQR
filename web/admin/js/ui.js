@@ -79,6 +79,9 @@ export function field(name, label, input, hint) {
   return h("div", { class: "field", "data-field": name }, h("label", { for: id }, label), input, hint && h("p", { class: "hint" }, hint), h("p", { class: "error", id: `${id}e` }));
 }
 export const input = (props = {}) => h("input", { type: "text", autocomplete: "off", ...props });
+/** Seconds that a code stays on a screen. Empty, where allowed, means the default. */
+export const codeTime = (value, fallback) => field("codeSeconds", "New code every, in seconds", input({ type: "number", inputmode: "numeric", min: 10, max: 300, step: 1, value: value ?? "", placeholder: fallback ? `${fallback}, as in Settings` : "" }),
+  `10 to 300.${fallback ? " Leave empty to follow Settings." : ""} A used code always changes at once and never works again. The longer an unused code stays, the more time there is to pass it on by live video.`);
 export const select = (options, value, props = {}) => h("select", props, options.map(([key, label]) => h("option", { value: key, selected: key === value }, label)));
 export const toggle = (name, label, checked, hint) => h("label", { class: "toggle" }, h("input", { type: "checkbox", role: "switch", name, checked }), h("span", {}, h("strong", {}, label), hint && h("small", {}, hint)));
 

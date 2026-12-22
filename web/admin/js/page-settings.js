@@ -1,7 +1,7 @@
 import { api } from "./api.js";
 import { mfaSteps } from "./auth.js";
 import { h } from "./dom.js";
-import { avatar, button, busy, count, dialog, field, form, input, pageHead, select, tag, toast, toggle } from "./ui.js";
+import { avatar, button, busy, codeTime, count, dialog, field, form, input, pageHead, select, tag, toast, toggle } from "./ui.js";
 import { ROLES } from "./page-team.js";
 
 const password = (name, label, autocomplete, hint) => field(name, label, input({ type: "password", autocomplete, maxlength: 128 }), hint);
@@ -29,9 +29,10 @@ export async function settingsPage(ctx) {
       field("org", "Name", input({ value: settings.org, maxlength: 80 }), "Shown on screens and phone passes."),
       field("zone", "Time zone", select([...new Set([settings.zone, ...zones])].map(name => [name, name.replaceAll("_", " ")]), settings.zone), "Access hours follow this clock."),
       field("retentionDays", "Keep the entry log for", select([[30, "30 days"], [90, "90 days"], [180, "180 days"], [365, "1 year"]], settings.retentionDays), "Older entries are deleted when new ones arrive."),
+      codeTime(settings.codeSeconds),
       h("div", { class: "field", "data-field": "requireMfa" }, toggle("requireMfa", "Require two-step verification", settings.requireMfa, "Everyone on the team must turn it on to continue."), h("p", { class: "error" })),
     ], "Save", async values => {
-      await api("settings.save", { org: values.org, zone: values.zone, retentionDays: Number(values.retentionDays), requireMfa: values.requireMfa === "on" });
+      await api("settings.save", { org: values.org, zone: values.zone, retentionDays: Number(values.retentionDays), codeSeconds: values.codeSeconds ? Number(values.codeSeconds) : null, requireMfa: values.requireMfa === "on" });
       toast("Settings saved");
       ctx.restart();
     })));

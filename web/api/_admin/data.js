@@ -4,7 +4,7 @@ import { Refusal, conflict, missing } from "./errors.js";
 import { one, run } from "./redis.js";
 import { addDays, local } from "./time.js";
 
-export const DEFAULT_SETTINGS = { org: "Motion QR", zone: "Asia/Jerusalem", requireMfa: true, retentionDays: 90, lockdown: false };
+export const DEFAULT_SETTINGS = { org: "Motion QR", zone: "Asia/Jerusalem", requireMfa: true, retentionDays: 90, codeSeconds: 20, lockdown: false };
 const parse = text => (text ? JSON.parse(text) : null);
 
 export const settings = async () => ({ ...DEFAULT_SETTINGS, ...parse(await one("GET", "settings")) });
