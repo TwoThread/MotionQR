@@ -32,7 +32,7 @@ const ICONS = {
   scan: "M4 8.5V5.5A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3M8 12h8",
 };
 export const icon = (name, size = 20) =>
-  svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": name === "grid" ? 4 : 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }, svg("path", { d: ICONS[name] }));
+  svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": name === "grid" ? 4 : 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: `i-${name}` }, svg("path", { d: ICONS[name] }));
 
 export const logo = () => svg("svg", { viewBox: "0 0 40 40", width: 34, height: 34, fill: "currentColor", "aria-hidden": "true" },
   Array.from({ length: 24 }, (_, i) => {

@@ -7,7 +7,7 @@ import { send } from "./request.js";
 import { button, dialog, field, form, input, saveCsv, secretBox, showError, toast } from "./ui.js";
 
 const LAVENDER = { shape: "Cloud", motion: "Bloom", speed: 0.8, colors: { start: "#7c5fe0", end: "#b14fb0", background: "#d0c8ee" } };
-export const heroCloud = size => cloud(LAVENDER, { size }).node;
+export const heroCloud = size => cloud(LAVENDER, { size, rest: 1300 }).node;
 
 const layout = (title, text, content) => h("main", { class: "auth" },
   h("section", { class: "auth-card" }, h("div", { class: "auth-logo" }, logo(), "Motion QR"), h("h1", {}, title), text && h("p", {}, text), content),

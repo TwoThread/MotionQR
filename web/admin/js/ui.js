@@ -1,5 +1,6 @@
 // Shared pieces: buttons, dialogs, forms, tables, formatting.
 import { h, icon } from "./dom.js";
+import { cascade, glider, leave, move } from "./motion.js";
 
 export { REASONS } from "./reasons.js";
 
@@ -40,7 +41,8 @@ export const empty = (title, text, action) => h("div", { class: "empty" }, h("h3
 export function toast(message, kind = "good") {
   const node = h("div", { class: `toast ${kind}` }, icon(kind === "good" ? "check" : "warn", 18), message);
   document.getElementById("toasts").append(node);
-  setTimeout(() => node.remove(), kind === "good" ? 3500 : 7000);
+  move(node, { opacity: 0, transform: "translateY(18px) scale(.92)" }, { duration: 520, easing: "cubic-bezier(.3, 1.4, .5, 1)" });
+  setTimeout(() => leave(node, { transform: "translateY(10px) scale(.95)" }), kind === "good" ? 3500 : 7000);
 }
 export const fail = error => {
   if (!error.code) console.error(error);
@@ -62,8 +64,14 @@ export const busy = work => async event => {
 
 export function segmented(label, options, value, onchange) {
   const group = h("div", { class: "segmented", role: "group", "aria-label": label });
-  const paint = () => group.replaceChildren(...options.map(([key, text]) =>
-    h("button", { type: "button", "aria-pressed": String(key === value), onclick: () => { value = key; paint(); group.querySelector("[aria-pressed=true]").focus(); onchange(key); } }, text)));
+  const buttons = options.map(([key, text]) => h("button", { type: "button", onclick: () => { if (key !== value) { value = key; paint(); onchange(key); } } }, text));
+  group.append(...buttons);
+  const marker = glider(group);
+  const paint = () => buttons.forEach((node, i) => {
+    const on = options[i][0] === value;
+    node.setAttribute("aria-pressed", String(on));
+    if (on) marker.to(node);
+  });
   paint();
   return group;
 }
@@ -141,12 +149,14 @@ export function form(fields, submitLabel, onsubmit, extra) {
 
 export function dialog(title, content, { wide = false, onclose } = {}) {
   const node = h("dialog", { class: wide ? "wide" : "", "aria-label": title }, h("header", {}, h("h2", {}, title), iconButton("close", "Close", () => node.close())), h("div", { class: "body" }, content));
-  node.addEventListener("close", () => { node.remove(); onclose?.(); });
+  node.addEventListener("close", () => { setTimeout(() => node.remove(), 250); onclose?.(); }); // after it has faded, see admin.css
   let pressed = null; // a drag that ends on the backdrop must not close a form
   node.addEventListener("pointerdown", event => { pressed = event.target; });
   node.addEventListener("click", event => { if (event.target === node && pressed === node) node.close(); });
   document.body.append(node);
   node.showModal();
+  const body = node.querySelector(".body"), list = body.querySelector("form") ?? body;
+  cascade([...body.children].flatMap(child => (child === list ? [...child.children] : child.contains(list) ? [] : [child])), 50, 30);
   return node;
 }
 
@@ -172,18 +182,19 @@ export const secretBox = text => h("div", { class: "secret" }, h("code", { tabin
 export function table(caption, columns, records, onopen, perPage = 20) {
   let page = 0;
   const holder = h("div", { class: "table" });
-  const paint = () => {
+  const paint = turned => {
     const pages = Math.ceil(records.length / perPage);
     holder.replaceChildren(
       h("table", {}, h("caption", { class: "hidden" }, caption),
         h("thead", {}, h("tr", {}, columns.map(([title,, kind]) => h("th", { scope: "col", class: kind }, title)))),
         h("tbody", {}, records.slice(page && page * perPage, (page + 1) * perPage).map(record =>
-          h("tr", onopen && { class: "opens", onclick: event => { if (!event.target.closest("button")) onopen(record); } }, columns.map(([title, cell, kind], i) => {
+          h("tr", { "data-key": record.id, ...(onopen && { class: "opens", onclick: event => { if (!event.target.closest("button")) onopen(record); } }) }, columns.map(([title, cell, kind], i) => {
             const content = cell(record);
             return h("td", { class: kind, "data-title": title }, i === 0 && onopen ? h("button", { type: "button", class: "cell", onclick: () => onopen(record) }, content) : content);
           }))))),
       pages > 1 ? h("div", { class: "pager" }, `${page * perPage + 1}–${Math.min(records.length, (page + 1) * perPage)} of ${number(records.length)}`,
-        iconButton("left", "Previous page", () => { page--; paint(); }, { disabled: page === 0 }), iconButton("right", "Next page", () => { page++; paint(); }, { disabled: page === pages - 1 })) : "");
+        iconButton("left", "Previous page", () => { page--; paint(true); }, { disabled: page === 0 }), iconButton("right", "Next page", () => { page++; paint(true); }, { disabled: page === pages - 1 })) : "");
+    if (turned) cascade(holder.querySelectorAll("tbody tr"), 0, 25);
   };
   paint();
   return holder;

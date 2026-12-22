@@ -96,6 +96,6 @@ export async function designsPage(ctx) {
     designs.length ? h("div", { class: "design-grid" }, designs.map(design => {
       const used = screens.filter(({ designId }) => designId === design.id).length, face = h("div", { class: "face" }, cloud(design, { size: 300, hover: true }).node);
       face.style.background = design.colors.background;
-      return h(write ? "button" : "div", { ...(write && { type: "button", onclick: () => editDesign(design, ctx) }), class: "card design" }, face, h("strong", {}, design.name), h("small", {}, used ? `On ${count(used, "screen")}` : "Not in use"));
+      return h(write ? "button" : "div", { ...(write && { type: "button", onclick: () => editDesign(design, ctx) }), class: "card design", "data-key": design.id }, face, h("strong", {}, design.name), h("small", {}, used ? `On ${count(used, "screen")}` : "Not in use"));
     })) : h("div", { class: "card" }, empty("Make the codes yours", "Screens use the blue cloud until you choose a design.", add()))];
 }
