@@ -1,0 +1,130 @@
+// Space end to end without a camera: render the surface, film it with a
+// simulated phone and read the ID back.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { grayscale } from "../js/common.js";
+import { draw as drawOrbit } from "../js/orbit/art.js";
+import { driftPhases } from "../js/orbit/drift-format.js";
+import { DEFAULT, MOTIONS, draw } from "../space/art.js";
+import { CELLS, PATTERNS, PATTERNS_PER_SECOND, newId, parsePattern, patterns, recover } from "../space/format.js";
+import { SpaceReader } from "../space/reader.js";
+import { travel } from "../space/travel.js";
+
+const N = 480;
+const id = "4201fa3c81bccc55";
+
+function screen(width = N) {
+  return {
+    canvas: { width },
+    createImageData: n => ({ width: n, data: new Uint8ClampedArray(4 * n * n) }),
+    putImageData(image) { this.pixels = image.data; },
+  };
+}
+
+function random(seed) {
+  let s = seed;
+  return () => (s = (Math.imul(s, 1103515245) + 12345) & 0x7fffffff) / 0x7fffffff;
+}
+
+/** A gray camera frame of the screen: size, lean, exposure, glare and noise. */
+function film(pixels, { cover = 0.7, lean = 0, gain = 0.85, glare = 0, noise = 6, x = 0, y = 0 }, rand) {
+  const gray = grayscale(pixels), out = new Uint8Array(N * N);
+  for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) {
+    const a = (u - N / 2 - x) / cover, b = (v - N / 2 - y) / cover, w = 1 + lean * a / N;
+    const i = Math.floor(a * w + N / 2), j = Math.floor(b * w + N / 2);
+    let value = 16;
+    if (i >= 0 && j >= 0 && i < N - 1 && j < N - 1) {
+      const p = j * N + i;
+      value = (gray[p] + gray[p + 1] + gray[p + N] + gray[p + N + 1]) / 4;
+    }
+    value = value * gain + 8 + glare * Math.max(0, 1 - Math.hypot(u - 300, v - 180) / 240) + noise * (rand() + rand() - 1);
+    out[v * N + u] = Math.max(0, Math.min(255, value));
+  }
+  return out;
+}
+
+/** Seconds until the ID is read, or null. */
+function scan(camera = {}, { fps = 30, start = 1.19, seconds = 2, drop = 0, frames = patterns(id), render = draw, freeze = false, ...design } = {}) {
+  const g = screen(), reader = new SpaceReader(), rand = random(7);
+  for (let i = 0; i < seconds * fps; i++) {
+    const t = i / fps;
+    if (!freeze || !i) render(g, frames, { ...DEFAULT, ...design }, start + t);
+    if (drop && i % drop === drop - 1) continue;
+    const shake = { x: 4 * Math.sin(5 * t), y: 3 * Math.cos(4 * t) };
+    const result = reader.push(film(g.pixels, { ...shake, ...camera }, rand), N, t * 1000);
+    if (result?.key) {
+      assert.equal(result.key, id);
+      return t;
+    }
+  }
+  return null;
+}
+
+test("any two of the four patterns rebuild the ID, in either polarity, with a wrong bit each", () => {
+  for (const key of [id, "0".repeat(16), "f".repeat(16), ...Array.from({ length: 50 }, newId)]) {
+    const parsed = patterns(key).map((bits, i) => {
+      const seen = bits.map(bit => bit ^ (i >> 1));
+      seen[(i * 23 + 5) % CELLS] ^= 1;
+      return parsePattern(seen);
+    });
+    for (let a = 0; a < PATTERNS; a++) {
+      assert.equal(parsed[a].index, a);
+      assert.equal(parsed[a].inverted, a >> 1);
+      for (let b = 0; b < PATTERNS; b++) assert.equal(recover(parsed[a], parsed[b]), a === b ? null : key);
+    }
+  }
+});
+
+test("patterns of different IDs do not combine", () => {
+  const a = patterns(id).map(bits => parsePattern(bits));
+  const b = patterns("0123456789abcdef").map(bits => parsePattern(bits));
+  for (let i = 0; i < PATTERNS; i++) for (let j = 0; j < PATTERNS; j++) assert.equal(recover(a[i], b[j]), null);
+});
+
+test("the motion never jumps, also where it turns back and repeats", () => {
+  const frames = patterns(id);
+  const read = t => { const out = new Float32Array(CELLS); travel(frames, t, out); return out; };
+  assert.deepEqual(read(0), read(2 * PATTERNS / PATTERNS_PER_SECOND));
+  for (let i = 1; i <= 2 * PATTERNS; i++) {
+    const t = i / PATTERNS_PER_SECOND, left = read(t - 0.001), mid = read(t), right = read(t + 0.001);
+    for (let j = 0; j < CELLS; j++) assert.ok(Math.abs(left[j] + right[j] - 2 * mid[j]) < 0.01);
+  }
+});
+
+test("reads within half a second from any starting moment, in every style", () => {
+  for (const shape of ["Cloud", "Night"]) for (const [i, motion] of MOTIONS.entries()) {
+    for (let k = 0; k < 3; k++) {
+      const time = scan({}, { shape, motion, start: 0.31 + i * 2.7 + k * 0.045 });
+      assert.ok(time !== null && time < 0.5, `${shape} ${motion}: ${time}`);
+    }
+  }
+});
+
+for (const [name, camera, options] of [
+  ["20 fps", {}, { fps: 20 }],
+  ["60 fps with every fourth frame lost", {}, { fps: 60, drop: 4 }],
+  ["small, off to the side", { cover: 0.32, x: 90, y: -70 }],
+  ["filling the view", { cover: 1 }],
+  ["a dim screen", { gain: 0.4, noise: 14 }],
+  ["a reflection on the screen", { glare: 45 }],
+  ["from an angle", { lean: 0.22 }],
+]) {
+  test(`reads through a simulated camera: ${name}`, () => {
+    const time = scan(camera, options);
+    assert.ok(time !== null && time < 1.5, String(time));
+  });
+}
+
+test("a still picture is never read", () => {
+  for (const start of [0.2, 0.5, 1.4]) assert.equal(scan({}, { freeze: true, seconds: 3, start }), null);
+});
+
+test("an Orbit code is not mistaken for a Space code", () => {
+  assert.equal(scan({}, { frames: driftPhases(id + id), render: drawOrbit, shape: "Cloud", seconds: 3 }), null);
+});
+
+test("an empty, noisy view gives nothing", () => {
+  const reader = new SpaceReader(), rand = random(3);
+  for (let i = 0; i < 30; i++) assert.equal(reader.push(Uint8Array.from({ length: N * N }, () => 256 * rand()), N, i * 33), null);
+});
