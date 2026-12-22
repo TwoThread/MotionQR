@@ -17,6 +17,7 @@ h2.small { font-size: 16px; font-weight: 400; } h2.big { font-size: 30px; }
 .shell { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 32px; max-width: 2400px; min-height: var(--tall); margin: 0 auto; padding: 24px; background: var(--ground); }
 @media (min-width: 1361px) { .shell { width: calc(100% - 32px); min-height: calc(var(--tall) - 32px); margin-block: 16px; border-radius: 36px; } }
 .rail { position: sticky; top: 24px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: calc(var(--tall) - 48px); max-height: 860px; padding: 18px 0 14px; border-radius: 34px; background: linear-gradient(#232326, #111); color: #fff; z-index: 5; }
+@media (min-width: 1361px) { .rail { top: 40px; height: calc(var(--tall) - 80px); } } /* with the frame around it, or an almost empty page would scroll */
 .rail-links { position: relative; display: flex; flex-direction: column; gap: clamp(2px, calc(var(--tall) / 100), 12px); }
 .rail a, .rail button { position: relative; display: grid; place-items: center; width: 46px; height: 46px; border: 0; border-radius: 50%; background: none; color: #c9c8d0; transition: background .15s, color .15s; }
 .rail a:hover, .rail button:hover { color: #fff; background: #37363d; }
