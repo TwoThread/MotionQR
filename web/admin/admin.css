@@ -6,10 +6,18 @@ h2.small { font-size: 16px; font-weight: 400; } h2.big { font-size: 30px; }
 .actions.centre { justify-content: center; margin-top: 16px; }
 
 /* ---- frame ---- */
-.shell { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 32px; max-width: 1360px; min-height: 100vh; margin: 0 auto; padding: 24px; background: var(--ground); }
-@media (min-width: 1361px) { .shell { min-height: calc(100vh - 32px); margin-block: 16px; border-radius: 36px; } }
-.rail { position: sticky; top: 24px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: calc(100vh - 48px); max-height: 760px; padding: 18px 0 14px; border-radius: 34px; background: linear-gradient(#232326, #111); color: #fff; z-index: 5; }
-.rail-links { position: relative; display: flex; flex-direction: column; gap: clamp(2px, 1vh, 12px); }
+/* A large screen gets a larger dashboard, not only a wider one: a person sits
+   further from it. It needs the height too, or little would fit on a page.
+   Heights and widths of the window have to be divided by --zoom. */
+:root { --zoom: 1; zoom: var(--zoom); --tall: calc(100vh / var(--zoom)); --broad: calc(100vw / var(--zoom)); }
+@media (min-width: 1600px) and (min-height: 760px) { :root { --zoom: 1.1; } }
+@media (min-width: 1840px) and (min-height: 840px) { :root { --zoom: 1.2; } }
+@media (min-width: 2300px) and (min-height: 1050px) { :root { --zoom: 1.45; } }
+@media (min-width: 3000px) and (min-height: 1500px) { :root { --zoom: 2; } }
+.shell { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 32px; max-width: 2400px; min-height: var(--tall); margin: 0 auto; padding: 24px; background: var(--ground); }
+@media (min-width: 1361px) { .shell { width: calc(100% - 32px); min-height: calc(var(--tall) - 32px); margin-block: 16px; border-radius: 36px; } }
+.rail { position: sticky; top: 24px; display: flex; flex-direction: column; align-items: center; justify-content: space-between; height: calc(var(--tall) - 48px); max-height: 860px; padding: 18px 0 14px; border-radius: 34px; background: linear-gradient(#232326, #111); color: #fff; z-index: 5; }
+.rail-links { position: relative; display: flex; flex-direction: column; gap: clamp(2px, calc(var(--tall) / 100), 12px); }
 .rail a, .rail button { position: relative; display: grid; place-items: center; width: 46px; height: 46px; border: 0; border-radius: 50%; background: none; color: #c9c8d0; transition: background .15s, color .15s; }
 .rail a:hover, .rail button:hover { color: #fff; background: #37363d; }
 .rail a[aria-current], .rail a[aria-current]:hover { background: none; color: var(--ink); }
@@ -34,7 +42,7 @@ h2.small { font-size: 16px; font-weight: 400; } h2.big { font-size: 30px; }
 .cloud { display: block; width: 100%; height: auto; }
 
 /* ---- overview ---- */
-.overview { display: grid; grid-template-columns: minmax(0, 1fr) 346px; gap: 34px; }
+.overview { display: grid; grid-template-columns: minmax(0, 1fr) clamp(346px, 25%, 460px); gap: 34px; }
 .left { display: grid; grid-template-columns: repeat(24, minmax(0, 1fr)); gap: 22px; align-content: start; }
 .hero { grid-column: 1 / -1; position: relative; overflow: hidden; display: flex; align-items: center; min-height: 172px; padding: 24px; border-radius: var(--radius); background: var(--lavender); }
 .hero > div { position: relative; z-index: 1; max-width: 66%; }
@@ -135,7 +143,7 @@ fieldset { display: grid; gap: 14px; margin: 0; padding: 18px; border: 0; border
 .chips { display: flex; flex-wrap: wrap; gap: 6px; max-height: 168px; overflow-y: auto; padding: 2px; } .chip { padding: 5px 13px; border: 1px solid #cbc9d2; border-radius: 99px; background: #fff; } .chip[aria-pressed=true] { background: var(--lavender); border-color: #9c8ddb; }
 .toggle { display: flex; align-items: start; gap: 12px; font-weight: 400; cursor: pointer; } .toggle strong { font-weight: 500; } .toggle small { display: block; color: var(--soft); font-size: 13.5px; }
 .toggle input { appearance: none; flex: none; width: 44px; height: 26px; margin: 0; border-radius: 99px; background: #8d8b96; cursor: pointer; transition: background .15s; } .toggle input::before { content: ""; display: block; width: 20px; height: 20px; margin: 3px; border-radius: 50%; background: #fff; transition: translate .35s var(--spring); } .toggle input:checked { background: var(--violet); } .toggle input:checked::before { translate: 18px; }
-dialog { width: min(480px, calc(100vw - 24px)); max-height: calc(100dvh - 32px); padding: 0; border: 0; border-radius: 28px; color: inherit; box-shadow: 0 30px 80px rgb(20 15 45 / .3); overflow: hidden; flex-direction: column; } dialog[open] { display: flex; } dialog.wide { width: min(860px, calc(100vw - 24px)); }
+dialog { width: min(480px, calc(var(--broad) - 24px)); max-height: calc(100dvh / var(--zoom) - 32px); padding: 0; border: 0; border-radius: 28px; color: inherit; box-shadow: 0 30px 80px rgb(20 15 45 / .3); overflow: hidden; flex-direction: column; } dialog[open] { display: flex; } dialog.wide { width: min(860px, calc(var(--broad) - 24px)); }
 dialog::backdrop { background: rgb(28 24 42 / .48); }
 dialog > header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 18px 18px 10px 26px; } dialog .body { display: grid; gap: 18px; padding: 8px 26px 26px; overflow-y: auto; }
 .strip { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-radius: 18px; background: var(--lavender-soft); } .strip > span:not(.tag) { margin-right: auto; overflow-wrap: anywhere; } .strip .button { background: #fff; }
@@ -150,10 +158,10 @@ dialog > header { display: flex; align-items: center; justify-content: space-bet
 .qr { width: 188px; margin: 4px auto; border-radius: 16px; box-shadow: 0 0 0 1px var(--line); }
 .codes { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 14px 0; padding: 16px; border-radius: 16px; background: var(--inset); } .codes code { font: 14px ui-monospace, Consolas, monospace; }
 .steps { display: grid; gap: 4px; padding-left: 20px; margin-bottom: 14px; } details { margin: 10px 0 18px; } summary { cursor: pointer; margin-bottom: 8px; }
-#toasts { position: fixed; inset: auto 0 24px; z-index: 50; display: grid; justify-items: center; gap: 8px; pointer-events: none; } .toast { display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 32px); padding: 10px 18px; border-radius: 99px; background: var(--ink); color: #fff; box-shadow: 0 8px 24px rgb(0 0 0 / .2); } .toast.bad { background: var(--bad); }
+#toasts { position: fixed; inset: auto 0 24px; z-index: 50; display: grid; justify-items: center; gap: 8px; pointer-events: none; } .toast { display: flex; align-items: center; gap: 8px; max-width: calc(var(--broad) - 32px); padding: 10px 18px; border-radius: 99px; background: var(--ink); color: #fff; box-shadow: 0 8px 24px rgb(0 0 0 / .2); } .toast.bad { background: var(--bad); }
 
 /* ---- signing in ---- */
-.auth { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; min-height: 100vh; padding: 16px; }
+.auth { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 16px; min-height: var(--tall); padding: 16px; }
 .auth-card { align-self: center; justify-self: center; width: min(400px, 100%); padding: 24px 8px; } .auth-card h1 { margin: 36px 0 8px; } .auth-card > p { margin-bottom: 24px; color: var(--soft); } .auth-card form { margin-top: 8px; }
 .auth-logo { display: flex; align-items: center; gap: 10px; font-size: 18px; font-weight: 500; } .auth-art { display: grid; place-items: center; border-radius: 32px; background: var(--lavender); overflow: hidden; } .auth-art .cloud { width: min(80%, 560px); }
 .needs { display: grid; gap: 8px; } .needs code { display: block; padding: 10px 14px; border-radius: 12px; background: var(--inset); font: 14px ui-monospace, Consolas, monospace; }
