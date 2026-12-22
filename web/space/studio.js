@@ -3,8 +3,9 @@ import { SpaceCamera } from "./camera.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
 import { MIN_PATTERNS, PATTERNS, newId, patterns, validId } from "./format.js";
 import { SpaceReader } from "./reader.js";
+import { SecureCodes } from "./secure.js";
 import { seal, unseal } from "./vault.js";
-import { framePixels, grayscale } from "../js/common.js";
+import { framePixels, grayscale, redeem } from "../js/common.js";
 
 const $ = id => document.getElementById(id);
 const art = $("art"), g = art.getContext("2d");
@@ -15,7 +16,12 @@ let design = { ...DEFAULT }, id = newId(), frames = patterns(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let seconds = 0.3, motionTime = 0.3, last = 0, scanning = false, session = null;
 let saving = false, recording = false;
-const say = msg => { $("notice").textContent = msg; };
+let view = "design"; // or "secure" or "scan"
+let blank = false; // no signed code to show
+const say = (msg, tone = "") => {
+  $("notice").textContent = msg;
+  $("notice").dataset.tone = tone;
+};
 
 function read(key) {
   return JSON.parse(localStorage.getItem(KEY + key));
@@ -43,6 +49,11 @@ function library() {
 }
 
 function repaint() {
+  if (blank) {
+    g.fillStyle = "#070a14";
+    g.fillRect(0, 0, art.width, art.height);
+    return;
+  }
   draw(g, frames, design, seconds, motionTime);
 }
 
@@ -254,29 +265,96 @@ function sample(now) {
   const timing = total + " patterns, read in " + elapsed + " s";
   stop();
   say("Scan complete · " + timing);
+  if (view === "secure") return verify(key, timing);
   try {
     const match = read(key);
     if (match?.note) vault(key, false);
     else if (match) say("Saved design matched · " + key.slice(0, 8).toUpperCase() + " · " + timing);
     else if (key === id) say("Scan passed · " + timing);
-    else say("Code recognized · " + key.slice(0, 8).toUpperCase() + " · " + timing + ". No matching note.");
+    else verify(key, timing);
   } catch {
-    say("Code recognized. Browser storage is unavailable.");
+    verify(key, timing);
   }
 }
 
-function mode(scan) {
-  stop();
-  scanning = scan;
-  $("designer").hidden = scan;
-  $("scanner").hidden = !scan;
-  $("designTab").setAttribute("aria-pressed", String(!scan));
-  $("scanTab").setAttribute("aria-pressed", String(scan));
-  $("pause").parentElement.hidden = scan;
-  say("");
+// Only the server can tell a genuine code from a copy, an old one or a
+// forgery. Without its answer a code is never shown as valid.
+const VERDICTS = {
+  ok: "✓ Genuine code, used now",
+  already_used: "✗ This code was already used",
+  expired: "✗ This code has expired",
+  unknown: "✗ Not a signed code",
+  error: "✗ Could not reach the server. Not verified"
+};
+let checks = 0;
+async function verify(key, timing) {
+  const check = ++checks;
+  say("Checking with the server…");
+  const status = await redeem("SP:" + key);
+  if (check !== checks || session) return;
+  const verdict = VERDICTS[status] ?? VERDICTS.error;
+  say(verdict + " · " + key.slice(0, 8).toUpperCase() + " · " + timing, status === "ok" ? "" : "bad");
 }
-$("scanTab").onclick = () => mode(true);
-$("designTab").onclick = () => mode(false);
+
+const SCREEN_KEY = "motionqr.space.screen";
+let screenKey = "";
+try { screenKey = localStorage.getItem(SCREEN_KEY) ?? ""; } catch { /* asked for each time */ }
+const REPORTS = {
+  ready: "Ready to scan.",
+  scanned: "✓ Scanned. This is a new code.",
+  expired: "Ready to scan.",
+  offline: "No connection to the server. Trying again…",
+  key: "This server needs a screen key to show codes."
+};
+const secure = new SecureCodes({
+  key: () => screenKey,
+  show(token) {
+    if (view !== "secure") return;
+    blank = !token;
+    if (token) frames = patterns(token);
+    repaint();
+  },
+  report(event, { scans, demo }) {
+    // Leave a scan's verdict on the screen; the counter shows the rest.
+    if (!session && !(event === "expired" && $("notice").textContent)) say(REPORTS[event], event === "offline" || event === "key" ? "bad" : "");
+    $("scans").textContent = scans;
+    $("keyForm").hidden = event !== "key";
+    $("demo").hidden = !demo;
+    $("test").disabled = blank;
+  }
+});
+setInterval(() => { $("left").textContent = secure.secondsLeft === null ? "…" : secure.secondsLeft + " s"; }, 250);
+$("keyForm").onsubmit = e => {
+  e.preventDefault();
+  screenKey = $("screenKey").value.trim();
+  $("keyForm").reset();
+  try { localStorage.setItem(SCREEN_KEY, screenKey); } catch { /* asked for each time */ }
+  secure.start();
+};
+
+function mode(next) {
+  stop();
+  checks++;
+  secure.stop();
+  view = next;
+  scanning = view === "scan";
+  for (const [name, section] of [["design", "designer"], ["secure", "secure"], ["scan", "scanner"]]) {
+    $(section).hidden = view !== name;
+    $(name + "Tab").setAttribute("aria-pressed", String(view === name));
+  }
+  $("pause").parentElement.hidden = scanning;
+  $("pause").hidden = view === "secure";
+  $("test").disabled = false;
+  $("tag").textContent = view === "secure" ? "SIGNED" : "ID / " + id.slice(0, 8).toUpperCase();
+  say("");
+  blank = view === "secure";
+  if (view === "secure") {
+    paused = false;
+    secure.start();
+  } else frames = patterns(id);
+  sync();
+}
+for (const name of ["design", "secure", "scan"]) $(name + "Tab").onclick = () => mode(name);
 $("test").onclick = () => {
   if (session) { stop(); say(""); return; }
   paused = false;
@@ -414,5 +492,6 @@ function animate(now) {
 if (window.location?.hash === "#night") design.shape = "Night";
 library();
 sync();
-if (window.location?.hash === "#scan") mode(true);
+if (window.location?.hash === "#scan") mode("scan");
+if (window.location?.hash === "#secure") mode("secure");
 requestAnimationFrame(animate);

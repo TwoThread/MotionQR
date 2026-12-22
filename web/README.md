@@ -19,7 +19,7 @@ Vercel as a static site plus one serverless function.
 
 Open `/orbit` for reusable personal codes or `/orbit#verify` for single-use codes in the same Orbit Cloud style. Use `/orbit#scan` for either type and for the original Nova cloud. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
 
-Open `/space` for a faster version of Orbit's particle codes. See the [Space guide](space/README.md).
+Open `/space` for a faster version of Orbit's particle codes. See the [Space guide](space/README.md), also for the server settings its signed, single-use codes need.
 
 ## Nova code
 
