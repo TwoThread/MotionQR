@@ -1,0 +1,63 @@
+# The dashboard next to other software on a server: its own containers, folders
+# and names. The app and the database have no network at all; they talk over
+# sockets in ${DATA}/run. Only Caddy listens, on ports 80 and 443.
+name: motionqr
+
+x-common: &common
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
+
+services:
+  redis:
+    <<: *common
+    image: redis:7-alpine
+    user: "10417:10417"
+    network_mode: none
+    # The only copy of people, rules and logs: never evict, write every second.
+    command: >
+      redis-server --port 0 --unixsocket /run/motionqr/redis.sock --unixsocketperm 770
+      --dir /data --appendonly yes --appendfsync everysec --save 900 1
+      --maxmemory 400mb --maxmemory-policy noeviction
+    volumes: ["${DATA}/redis:/data", "${DATA}/run:/run/motionqr"]
+    mem_limit: 700m
+    healthcheck:
+      test: ["CMD", "redis-cli", "-s", "/run/motionqr/redis.sock", "ping"]
+      interval: 30s
+      start_period: 20s
+      start_interval: 1s
+
+  app:
+    <<: *common
+    image: node:22-alpine
+    user: "10417:10417"
+    network_mode: none
+    working_dir: /app/web
+    command: ["node", "scripts/serve.mjs"]
+    init: true
+    env_file: ["${DATA}/app.env"]
+    environment:
+      NODE_ENV: production
+      BEHIND_PROXY: "1"
+      REDIS_SOCKET: /run/motionqr/redis.sock
+      LISTEN_SOCKET: /run/motionqr/app.sock
+    volumes: ["../web:/app/web:ro", "${DATA}/run:/run/motionqr"]
+    mem_limit: 512m
+    depends_on: { redis: { condition: service_healthy } }
+
+  caddy:
+    <<: *common
+    image: caddy:2-alpine
+    user: "0:10417"
+    network_mode: host # sees who connects, to accept Cloudflare only
+    cap_add: [NET_BIND_SERVICE]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${DATA}/caddy:/data
+      - ${DATA}/run:/run/motionqr
+    tmpfs: [/config]
+    mem_limit: 256m
+    depends_on: [app]
