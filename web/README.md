@@ -15,6 +15,14 @@ Vercel as a static site plus one serverless function.
   against the API, which answers ok / already_used / expired / unknown.
 - `/api/token`: issues, checks and redeems tokens (see `api/_tokens.js`).
 
+## Dashboard
+
+`/admin` manages the screens, the design of their codes, the people, who may
+enter where and when, and shows every entry. `/door` is the display by a door
+and `/pass` the pass on a phone. Other servers use the API under `/api/v1`.
+See the [dashboard guide](admin/README.md) for the server settings it needs,
+the API and what is protected. Try it with sample data: `npm run demo`.
+
 ## Orbit and Nova
 
 Open `/orbit` for reusable personal codes or `/orbit#verify` for single-use codes in the same Orbit Cloud style. Use `/orbit#scan` for either type and for the original Nova cloud. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
