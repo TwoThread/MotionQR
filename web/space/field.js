@@ -63,7 +63,32 @@ export function meshContour(a) {
     });
     silhouette = radii.map((r, i) => (2 * r + radii[(i + 1) % bins] + radii[(i + bins - 1) % bins]) / 4);
   }
+  return interpolate(silhouette, a);
+}
+
+// Unevenly spaced folds let the scanner track the ball's orientation
+// while traveling waves continually reshape its silhouette.
+export const SPHERE_RADIUS = 1.065;
+const folds = [
+  [-0.12, 0.15, 0.075], [0.64, 0.07, 0.056], [1.32, 0.125, 0.065],
+  [1.82, 0.065, 0.084], [2.85, 0.145, 0.064], [3.27, 0.10, 0.053],
+  [4.84, 0.115, 0.068],
+];
+const limb = Float32Array.from({ length: bins }, (_, i) => {
+  const a = i / binScale;
+  let r = SPHERE_RADIUS;
+  for (const [angle, depth, width] of folds) {
+    r -= depth * Math.exp((cos(a - angle) - 1) / (width * width));
+  }
+  return r;
+});
+
+export function sphereContour(a) {
+  return interpolate(limb, a);
+}
+
+function interpolate(radii, a) {
   const f = a * binScale + bins * 2;
   const i = Math.floor(f);
-  return silhouette[i % bins] * (1 - (f - i)) + silhouette[(i + 1) % bins] * (f - i);
+  return radii[i % bins] * (1 - (f - i)) + radii[(i + 1) % bins] * (f - i);
 }

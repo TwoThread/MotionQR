@@ -6,10 +6,11 @@ import { test } from "node:test";
 import { grayscale } from "../js/common.js";
 import { draw as drawOrbit } from "../js/orbit/art.js";
 import { driftPhases } from "../js/orbit/drift-format.js";
-import { DEFAULT, MOTIONS, PALETTES, draw, lowContrast } from "../space/art.js";
+import { DEFAULT, MOTIONS, PALETTES, SHAPES, draw, lowContrast } from "../space/art.js";
 import { SpaceCamera } from "../space/camera.js";
 import { CELLS, PATTERNS, PATTERNS_PER_SECOND, newId, parsePattern, patterns, recover } from "../space/format.js";
 import { SpaceReader } from "../space/reader.js";
+import { drawSphere } from "../space/sphere.js";
 import { travel } from "../space/travel.js";
 
 const N = 480;
@@ -112,12 +113,54 @@ test("the motion never jumps, also where it turns back and repeats", () => {
 });
 
 test("reads within half a second from any starting moment, in every style", () => {
-  for (const shape of ["Cloud", "Night"]) for (const [i, motion] of MOTIONS.entries()) {
+  for (const shape of SHAPES) for (const [i, motion] of MOTIONS.entries()) {
     for (let k = 0; k < 3; k++) {
       const time = scan({}, { shape, motion, start: 0.31 + i * 2.7 + k * 0.045 });
       assert.ok(time !== null && time < 0.5, `${shape} ${motion}: ${time}`);
     }
   }
+});
+
+test("Sphere keeps the scan signal subtle and returns to neutral between patterns", () => {
+  const g = screen(400), frames = patterns(id), design = { ...DEFAULT, shape: "Sphere" };
+  // Freeze the waves while the scanner clock runs through a full cycle.
+  const frame = tick => {
+    draw(g, frames, design, tick / PATTERNS_PER_SECOND, 0.75);
+    return grayscale(g.pixels);
+  };
+  const neutral = frame(0), brightness = neutral.reduce((sum, v) => sum + v, 0);
+  for (let i = 0; i < 2 * PATTERNS; i++) {
+    assert.deepEqual(frame(i + 1), neutral);
+    for (const phase of [0.25, 0.75]) {
+      const change = frame(i + phase).reduce((sum, v, j) => sum + Math.abs(v - neutral[j]), 0);
+      assert.ok(change > 0 && change < 0.04 * brightness, String(change / brightness));
+    }
+  }
+});
+
+test("Sphere waves drift smoothly without mirrored or repeated quadrants", () => {
+  // Neutralize the ID signal and palette so only the wave motion remains.
+  const offsets = new Float32Array(CELLS), n = 400;
+  const colors = { start: "#ffffff", end: "#ffffff", background: "#000000" };
+  const frame = (t, seed = 1.24) => {
+    const image = screen(n).createImageData(n);
+    drawSphere(image, offsets, "Orbit", t, seed, colors);
+    return grayscale(image.data);
+  };
+  const start = frame(0.3), later = frame(1.7);
+  const difference = other => other.reduce((sum, v, i) => sum + Math.abs(v - start[i]), 0);
+  const step = difference(frame(0.31)), sweep = difference(later);
+  assert.ok(step > 0 && step < sweep / 5);
+  const motion = later.map((v, i) => Math.abs(v - start[i]));
+  let reflected = 0, rotated = 0;
+  for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+    const change = motion[y * n + x];
+    reflected += Math.abs(change - motion[y * n + n - 1 - x]);
+    rotated += Math.abs(change - motion[x * n + n - 1 - y]);
+  }
+  assert.ok(reflected > sweep / 2 && rotated > sweep / 2);
+  assert.ok(difference(frame(0.3, 4.56)) > sweep / 2);
+  assert.deepEqual(frame(0.3), start);
 });
 
 for (const [name, camera, options] of [
@@ -129,6 +172,9 @@ for (const [name, camera, options] of [
   ["a reflection on the screen", { glare: 45 }],
   ["from an angle", { lean: 0.22 }],
   ["a black screen the camera made far too bright", { gain: 6, glow: 0.5, noise: 16 }, { shape: "Night" }],
+  ["an overexposed Sphere", { gain: 6, glow: 0.5, noise: 16 }, { shape: "Sphere" }],
+  ["a tilted Sphere with four required patterns", { lean: 0.22 }, { shape: "Sphere", need: 4 }],
+  ["fast Sphere waves", {}, { shape: "Sphere", speed: 1.6, motion: "Wave", need: 4 }],
 ]) {
   test(`reads through a simulated camera: ${name}`, () => {
     const time = scan(camera, options);
@@ -157,9 +203,10 @@ function filmColor(pixels, x, y) {
 const customColors = {
   Cloud: { start: "#7e22ce", end: "#c2410c", background: "#fff5dc" },
   Night: { start: "#fe6179", end: "#fbd06a", background: "#180d2c" },
+  Sphere: { start: "#9b55ed", end: "#ff9be8", background: "#130421" },
 };
 
-for (const shape of ["Night", "Cloud"]) for (const colors of [undefined, customColors]) {
+for (const shape of SHAPES) for (const colors of [undefined, customColors]) {
   test(`live camera reads a softly focused ${shape} code with ${colors ? "custom" : "default"} colors`, () => {
     const camera = new SpaceCamera(), g = screen(), frames = patterns(id);
     const video = { videoWidth: N, videoHeight: N, readyState: 2 };
@@ -179,10 +226,10 @@ for (const shape of ["Night", "Cloud"]) for (const colors of [undefined, customC
   });
 }
 
-test("custom gradients and backgrounds preserve the ID in both looks", () => {
+test("custom gradients and backgrounds preserve the ID in all looks", () => {
   const colors = customColors;
   const g = screen(), frames = patterns(id);
-  for (const shape of ["Cloud", "Night"]) {
+  for (const shape of SHAPES) {
     const design = { ...DEFAULT, shape, colors };
     draw(g, frames, design, 1);
     const background = colors[shape].background.slice(1).match(/../g).map(hex => parseInt(hex, 16));
@@ -192,9 +239,11 @@ test("custom gradients and backgrounds preserve the ID in both looks", () => {
   }
 });
 
-test("black dots on white are retained even with Night geometry", () => {
-  const colors = { Night: { start: "#000000", end: "#000000", background: "#ffffff" } };
-  assert.notEqual(scan({}, { shape: "Night", colors }), null);
+test("black dots on white are retained even with Night and Sphere geometry", () => {
+  for (const shape of ["Night", "Sphere"]) {
+    const colors = { [shape]: { start: "#000000", end: "#000000", background: "#ffffff" } };
+    assert.notEqual(scan({}, { shape, colors }), null);
+  }
 });
 
 test("the gradient spans both selected colors and reset restores the original drawing", () => {

@@ -1,6 +1,7 @@
 // Space Studio: design, export and scan Space codes. Based on Orbit Studio.
 import { SpaceCamera } from "./camera.js";
 import { DEFAULT, draw, SHAPES, MOTIONS, PALETTES, lowContrast } from "./art.js";
+import { sphereGradient } from "./sphere.js";
 import { MIN_PATTERNS, PATTERNS, newId, patterns, validId } from "./format.js";
 import { SpaceReader } from "./reader.js";
 import { SecureCodes } from "./secure.js";
@@ -66,7 +67,8 @@ function syncColors() {
   for (const key of Object.keys(colors)) {
     $(key).value = $(key + "Hex").value = colors[key];
   }
-  $("gradientPreview").style.background = `linear-gradient(90deg, ${colors.start}, ${colors.end})`;
+  const stops = design.shape === "Sphere" ? sphereGradient(colors) : [colors.start, colors.end];
+  $("gradientPreview").style.background = `linear-gradient(90deg, ${stops.join(", ")})`;
   $("contrast").hidden = !lowContrast(colors);
 }
 
@@ -525,7 +527,8 @@ function animate(now) {
   }
   requestAnimationFrame(animate);
 }
-if (window.location?.hash === "#night") design.shape = "Night";
+const initialShape = SHAPES.find(name => window.location.hash === "#" + name.toLowerCase());
+if (initialShape) design.shape = initialShape;
 library();
 sync();
 if (window.location?.hash === "#scan") mode("scan");

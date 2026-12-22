@@ -1,14 +1,16 @@
 import { travel } from "./travel.js";
 import { FLOW, MESH_RADIUS, FIELD_SIZE, projectMesh } from "./field.js";
+import { drawSphere, SPHERE } from "./sphere.js";
 
 export const DEFAULT = { shape: "Cloud", motion: "Orbit", speed: 1 };
-export const SHAPES = ["Cloud", "Night"];
+export const SHAPES = ["Cloud", "Night", "Sphere"];
 export const MOTIONS = ["Orbit", "Bloom", "Wave"];
 
 // The original dot colors at full density (204), from shadow to highlight.
 export const PALETTES = {
   Cloud: { start: "#33a5ef", end: "#3381da", background: "#ffffff" },
   Night: { start: "#412fcc", end: "#21b4cc", background: "#000000" },
+  Sphere: SPHERE,
 };
 
 function rgb(hex) {
@@ -92,13 +94,19 @@ export function draw(g, frames, design, seconds, time = seconds * design.speed) 
     buffers.set(g, buffer);
   }
   const { image, offsets, vx, vy } = buffer;
-  travel(frames, seconds, offsets);
+  const sphere = design.shape === "Sphere";
+  travel(frames, seconds, offsets, sphere);
+  const colors = design.colors?.[design.shape];
+  if (sphere) {
+    drawSphere(image, offsets, design.motion, time, signature(frames), colors);
+    g.putImageData(image, 0, 0);
+    return;
+  }
   for (let i = 0; i < 64; i++) {
     vx[i] = offsets[i] * FLOW[i].dx;
     vy[i] = offsets[i] * FLOW[i].dy;
   }
   const cloud = design.shape !== "Night";
-  const colors = design.colors?.[design.shape];
   const points = cloud ? (cloudSurface ??= buildSurface(true)) : (surface ??= buildSurface());
   const data = image.data;
   new Uint32Array(data.buffer).fill(0xff000000);

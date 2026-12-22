@@ -1,4 +1,4 @@
-import { meshContour as contour } from "./field.js";
+import { meshContour, sphereContour } from "./field.js";
 
 // Sensor noise: the median difference of a pixel from its two neighbours.
 function grain(gray, n) {
@@ -160,8 +160,10 @@ const rays = Array.from({ length: 128 }, (_, i) => {
 function onWhite(gray, n, pose) {
   const middle = (values, q = 0.5) => values.sort((a, b) => a - b)[Math.floor(q * (values.length - 1))];
   const around = [], inside = [];
+  // Sphere fills more of its square. Sample close to the rim so the room
+  // beyond the screen doesn't decide whether the dots are light or dark.
   for (const { x, y } of rays) {
-    for (const d of [1.17, 1.2, 1.23]) {
+    for (const d of [1.055, 1.07, 1.085]) {
       const u = Math.round(pose.x + d * pose.r * x), v = Math.round(pose.y + d * pose.r * y);
       if (u >= 0 && v >= 0 && u < n && v < n) around.push(gray[v * n + u]);
     }
@@ -287,10 +289,10 @@ function outline(gray, n, pose, texture) {
     }
   }
   if (samples.length < 95) return null;
-  return fit(samples, pose);
+  return fit(samples, { ...pose }, meshContour) ?? fit(samples, pose, sphereContour);
 }
 
-function fit(samples, pose) {
+function fit(samples, pose, contour) {
   pose.r /= 1.06;
   let best = Infinity;
   for (let i = -22; i <= 22; i++) {

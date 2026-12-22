@@ -34,7 +34,6 @@ label, legend { font-size: 14px; font-weight: 550; display: block; padding: 0; }
 input, textarea { display: block; width: 100%; margin-top: 7px; font-size: 16px; }
 fieldset, .speed { border: 0; padding: 0; margin: 17px 0 0; }
 .options { margin-top: 7px; }
-#shape { display: grid; grid-template-columns: repeat(2, 1fr); }
 .palette, #gradient { display: grid; gap: 8px; }
 .palette { grid-template-columns: 2fr 1fr; }
 .palette fieldset { min-width: 0; }
@@ -96,9 +95,6 @@ dialog label, dialog p { margin-top: 12px; }
   #guide { transition: transform 100ms ease-out, border-radius 150ms ease; }
 }
 #rate { color: var(--mint); font-size: 13px; margin-bottom: 8px; }
-@media(max-width: 435px) {
-  #shape { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-}
 .facts { display: flex; gap: 28px; }
 .facts b { color: var(--mint); font-variant-numeric: tabular-nums; }
 #notice[data-tone=bad] { color: #ff9d95; }

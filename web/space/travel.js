@@ -21,13 +21,21 @@ function trajectory(frames) {
   });
 }
 
-// Round each corner with a quadratic arc tangent to both adjoining
-// segments. The optical clock never steps the renderer or the lighting.
-export function travel(frames, seconds, out) {
+export function travel(frames, seconds, out, balanced = false) {
   if (!paths.has(frames)) paths.set(frames, trajectory(frames));
   const steps = paths.get(frames), tick = seconds * PATTERNS_PER_SECOND;
   const i = Math.floor(tick) % steps.length, u = tick % 1;
   const { start, velocity } = steps[i];
+  if (balanced) {
+    // Sphere encodes the slope in light and dot size. Return to neutral
+    // at each boundary so consecutive bits can't build up a visible patch.
+    // Flatten the peaks so a camera has time to sample both halves.
+    const pulse = -Math.tanh(1.8 * Math.sin(2 * Math.PI * u)) / Math.tanh(1.8);
+    for (let j = 0; j < 64; j++) out[j] = velocity[j] * pulse;
+    return;
+  }
+  // For moving particles, round each corner with a quadratic arc tangent
+  // to both adjoining segments.
   const neighbor = steps[(i + (u < 0.5 ? steps.length - 1 : 1)) % steps.length].velocity;
   const width = 0.38, bend = Math.max(0, width - Math.min(u, 1 - u)) ** 2 / (4 * width);
   for (let j = 0; j < 64; j++) {

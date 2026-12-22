@@ -3,15 +3,27 @@
 Space is a faster version of [Orbit](../ORBIT.md)'s Drift and Cloud codes. It
 keeps the look, a folded surface of moving particles, and changes what the
 motion carries and how it is read. Open `/space` to design, export and scan;
-`/space#scan` opens the scanner and `/space#night` the dark version.
+`/space#scan` opens the scanner, `/space#night` opens Night and
+`/space#sphere` opens Sphere.
+
+## Sphere
+
+Choose **Sphere** under **Look** for a ball of neon dots. A broad crest
+rolls around the ball while two smaller waves reshape it. Each new ID
+randomizes the waves’ starting positions, spacing and speed.
+The speed control changes the waves while the code keeps its usual rhythm.
+Small changes in dot size and brightness carry each pattern. Both return
+to their usual levels between patterns so the dots follow the wave lighting.
+The Space scanner recognizes the outline automatically.
 
 ## Colors
 
 In Design, choose the two dot gradient colors and a solid background with
 the swatches or six-digit hex fields. The gradient follows the moving folds.
-Cloud and Night keep separate palettes. Save design remembers both in this
-browser. Export video uses the current look. Reset colors restores just
-the selected look.
+Each look keeps its own palette. Sphere starts with violet, pink and gold
+lighting. Editing a dot color switches it to a two-color gradient. Reset
+colors restores the selected look. Save design remembers all palettes in
+this browser. Export video uses the current look.
 
 For easier scanning, keep both ends of the gradient much lighter or much
 darker than the background. The contrast warning is a guide. Try Test scan
@@ -73,7 +85,7 @@ server's answer, not on what a phone shows.
 - `format.js`: ID to patterns and back. A pattern is 32 data bits, 2 bits for
   its number, 11 bits shared by all patterns of the ID and a 19-bit checksum
   that also repairs one wrong bit.
-- `travel.js`, `field.js`, `art.js`: the motion, the geometry and the drawing.
+- `travel.js`, `field.js`, `art.js`, `sphere.js` handle motion, geometry and drawing.
 - `pose.js`: finds the surface in a frame and isolates the light of its dots.
 - `reader.js`: turns 64 light levels per frame into patterns and the ID.
 - `camera.js`: zooms in on small codes and retries the outline using the
@@ -89,6 +101,8 @@ Tests: `node --test test/space.test.mjs test/space-secure.test.mjs` in `web/`.
 
 - The white Cloud look reads on one real phone. The black Night look failed on
   it; the fix for overexposed screens is tested only with simulated cameras.
+- Sphere has been tested in the browser and with simulated cameras. Check
+  it on the intended phone and display before sharing.
 - Codes from the Design tab can be recorded and replayed, like Orbit codes.
   Only the Secure tab shows signed, single-use codes.
 - A still photo cannot be read, because the data is in the motion.
