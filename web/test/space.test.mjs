@@ -28,7 +28,7 @@ function random(seed) {
 }
 
 /** A gray camera frame of the screen: size, lean, exposure, glare and noise. */
-function film(pixels, { cover = 0.7, lean = 0, gain = 0.85, glare = 0, noise = 6, x = 0, y = 0 }, rand) {
+function film(pixels, { cover = 0.7, lean = 0, gain = 0.85, glare = 0, noise = 6, glow = 0, x = 0, y = 0 }, rand) {
   const gray = grayscale(pixels), out = new Uint8Array(N * N);
   for (let v = 0; v < N; v++) for (let u = 0; u < N; u++) {
     const a = (u - N / 2 - x) / cover, b = (v - N / 2 - y) / cover, w = 1 + lean * a / N;
@@ -41,7 +41,25 @@ function film(pixels, { cover = 0.7, lean = 0, gain = 0.85, glare = 0, noise = 6
     value = value * gain + 8 + glare * Math.max(0, 1 - Math.hypot(u - 300, v - 180) / 240) + noise * (rand() + rand() - 1);
     out[v * N + u] = Math.max(0, Math.min(255, value));
   }
-  return out;
+  return glow ? shine(out, glow) : out;
+}
+
+/** Light spilling around bright areas, as in an overexposed picture. */
+function shine(gray, amount) {
+  const B = 8, n = N / B;
+  let light = new Float32Array(n * n);
+  for (let i = 0; i < gray.length; i++) light[Math.floor(i / N / B) * n + Math.floor(i % N / B)] += gray[i] / (B * B);
+  for (let pass = 0; pass < 2; pass++) {
+    light = light.map((_, i) => {
+      let sum = 0;
+      for (let y = -1; y <= 1; y++) for (let x = -1; x <= 1; x++) {
+        const v = Math.max(0, Math.min(n - 1, Math.floor(i / n) + y)), u = Math.max(0, Math.min(n - 1, i % n + x));
+        sum += light[v * n + u];
+      }
+      return sum / 9;
+    });
+  }
+  return gray.map((v, i) => Math.min(255, v + amount * light[Math.floor(i / N / B) * n + Math.floor(i % N / B)]));
 }
 
 /** Seconds until the ID is read, or null. */
@@ -109,6 +127,7 @@ for (const [name, camera, options] of [
   ["a dim screen", { gain: 0.4, noise: 14 }],
   ["a reflection on the screen", { glare: 45 }],
   ["from an angle", { lean: 0.22 }],
+  ["a black screen the camera made far too bright", { gain: 6, glow: 0.5, noise: 16 }, { shape: "Night" }],
 ]) {
   test(`reads through a simulated camera: ${name}`, () => {
     const time = scan(camera, options);
