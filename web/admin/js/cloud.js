@@ -7,7 +7,8 @@ import { SpaceReader } from "/space/reader.js";
 import { h } from "./dom.js";
 
 export const DEFAULT_DESIGN = { shape: "Cloud", motion: "Orbit", speed: 1, colors: { start: "#33a5ef", end: "#3381da", background: "#ffffff" } };
-export const toArt = design => ({ shape: design.shape, motion: design.motion, speed: design.speed, colors: { [design.shape]: design.colors } });
+// The colours are copied because Sphere only looks at them again when it gets a new object.
+export const toArt = design => ({ shape: design.shape, motion: design.motion, speed: design.speed, colors: { [design.shape]: { ...design.colors } } });
 
 const still = matchMedia("(prefers-reduced-motion: reduce)");
 const live = new Set();

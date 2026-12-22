@@ -19,6 +19,7 @@ const { disconnect, transaction } = await import("../api/_admin/socket.js");
 const { matchTotp, newTotpSecret, totpCode } = await import("../api/_admin/crypto.js");
 const { decide } = await import("../api/_admin/policy.js");
 const { moment } = await import("../api/_admin/time.js");
+const { PALETTES, SHAPES } = await import("../space/art.js");
 
 const flush = async () => {
   if (process.env.REDIS_SOCKET) await transaction(process.env.REDIS_SOCKET, [["FLUSHALL"]]);
@@ -241,6 +242,15 @@ test("an invitation works once, a reset ends sessions, and secrets are stored ha
   assert.equal((await viewer.admin("people.list")).error.code, "signed_out");
   const stored = (await one("HVALS", "admins")).join();
   assert.ok(![PASSWORD, boss.secret, ...boss.recovery].some(secret => stored.includes(secret)));
+});
+
+test("every look of the Space page can be saved as a design", async () => {
+  const boss = await owner();
+  const design = { name: "Look", motion: "Orbit", speed: 1, title: "", subtitle: "" };
+  for (const shape of SHAPES) {
+    assert.equal((await boss.ok("designs.save", { ...design, shape, colors: PALETTES[shape] })).shape, shape);
+  }
+  assert.equal((await boss.admin("designs.save", { ...design, shape: "Cube", colors: PALETTES.Cloud })).error.field, "shape");
 });
 
 test("names are cleaned and bad input is refused", async () => {
