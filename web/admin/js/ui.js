@@ -189,7 +189,7 @@ export function table(caption, columns, records, onopen, perPage = 20) {
         h("thead", {}, h("tr", {}, columns.map(([title,, kind]) => h("th", { scope: "col", class: kind }, title)))),
         h("tbody", {}, records.slice(page && page * perPage, (page + 1) * perPage).map(record =>
           h("tr", { "data-key": record.id, ...(onopen && { class: "opens", onclick: event => { if (!event.target.closest("button")) onopen(record); } }) }, columns.map(([title, cell, kind], i) => {
-            const content = cell(record);
+            const found = cell(record), content = Array.isArray(found) ? h("div", {}, found) : found; // one box, so that it wraps on a phone
             return h("td", { class: kind, "data-title": title }, i === 0 && onopen ? h("button", { type: "button", class: "cell", onclick: () => onopen(record) }, content) : content);
           }))))),
       pages > 1 ? h("div", { class: "pager" }, `${page * perPage + 1}–${Math.min(records.length, (page + 1) * perPage)} of ${number(records.length)}`,
