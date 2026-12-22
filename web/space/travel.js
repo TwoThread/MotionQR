@@ -21,11 +21,62 @@ function trajectory(frames) {
   });
 }
 
-export function travel(frames, seconds, out, balanced = false) {
+function stepsOf(frames) {
   if (!paths.has(frames)) paths.set(frames, trajectory(frames));
-  const steps = paths.get(frames), tick = seconds * PATTERNS_PER_SECOND;
-  const i = Math.floor(tick) % steps.length, u = tick % 1;
-  const { start, velocity } = steps[i];
+  return paths.get(frames);
+}
+const stepAt = (frames, slot) => {
+  const steps = stepsOf(frames);
+  return steps[(slot + steps.length) % steps.length];
+};
+
+const GLIDE = 16; // patterns over which the dots settle into a new code's place
+
+/**
+ * One code after another on the same dots. Pass it to draw() in place of the
+ * patterns of an ID. A new code takes over between two patterns, like any
+ * next pattern, so there is nothing to see and it can be read at once. Where
+ * its path runs elsewhere, the dots glide there while they carry it.
+ */
+export class Stream {
+  constructor(frames) {
+    this.frames = this.origin = frames; // the body keeps the first code's turn and waves
+    this.before = null; // { frames, until }
+    this.after = null; // { frames, from }
+    this.glides = []; // { from, by }
+  }
+
+  /** Continue with `frames`. `seconds` is the time of the next drawing. */
+  change(frames, seconds) {
+    // Around its end a pattern already bends towards the one that follows.
+    this.after = { frames, from: Math.ceil(seconds * PATTERNS_PER_SECOND + 0.4) };
+  }
+
+  advance(slot) {
+    const { after, frames } = this;
+    if (after && slot >= after.from) {
+      const old = stepAt(frames, after.from).start, next = stepAt(after.frames, after.from).start;
+      this.glides.push({ from: after.from, by: old.map((v, j) => v - next[j]) });
+      this.before = { frames, until: after.from };
+      this.frames = after.frames;
+      this.after = null;
+    }
+    this.glides = this.glides.filter(({ from }) => slot < from + GLIDE);
+  }
+
+  at(slot) {
+    const { before, after, frames } = this;
+    return stepAt(before && slot < before.until ? before.frames : after && slot >= after.from ? after.frames : frames, slot);
+  }
+}
+
+/** Where the dots of each spot are. `frames`: patterns of an ID, or a Stream. */
+export function travel(frames, seconds, out, balanced = false) {
+  const tick = seconds * PATTERNS_PER_SECOND, slot = Math.floor(tick), u = tick - slot;
+  const stream = frames instanceof Stream ? frames : null;
+  stream?.advance(slot);
+  const at = i => (stream ? stream.at(i) : stepAt(frames, i));
+  const { start, velocity } = at(slot);
   if (balanced) {
     // Sphere encodes the slope in light and dot size. Return to neutral
     // at each boundary so consecutive bits can't build up a visible patch.
@@ -36,10 +87,14 @@ export function travel(frames, seconds, out, balanced = false) {
   }
   // For moving particles, round each corner with a quadratic arc tangent
   // to both adjoining segments.
-  const neighbor = steps[(i + (u < 0.5 ? steps.length - 1 : 1)) % steps.length].velocity;
+  const neighbor = at(slot + (u < 0.5 ? -1 : 1)).velocity;
   const width = 0.38, bend = Math.max(0, width - Math.min(u, 1 - u)) ** 2 / (4 * width);
   for (let j = 0; j < 64; j++) {
     const curve = (velocity[j] - neighbor[j]) * bend * (u < 0.5 ? 1 : -1);
     out[j] = 5.5 * (start[j] + u * velocity[j] + curve);
+  }
+  for (const { from, by } of stream?.glides ?? []) {
+    const p = (tick - from) / GLIDE, left = 1 - p * p * (3 - 2 * p);
+    for (let j = 0; j < 64; j++) out[j] += 5.5 * left * by[j];
   }
 }

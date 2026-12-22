@@ -50,7 +50,8 @@ let surface, cloudSurface;
 // Derive the slow, whole-body turn and breath from the ID.
 // The faster local trajectories carry the recoverable motion packets.
 const signatures = new WeakMap();
-function signature(frames) {
+function signature(shown) {
+  const frames = shown.origin ?? shown;
   if (!signatures.has(frames)) {
     let seed = 0;
     for (const frame of frames) for (const bit of frame) seed = Math.imul(seed, 31) + bit;
@@ -85,6 +86,7 @@ function buildSurface(cloud = false) {
   return points;
 }
 
+/** `frames`: the patterns of an ID, or a Stream of one code after another. */
 export function draw(g, frames, design, seconds, time = seconds * design.speed) {
   const n = g.canvas.width, scale = n / FIELD_SIZE;
   let buffer = buffers.get(g);

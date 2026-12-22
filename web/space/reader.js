@@ -24,6 +24,7 @@ const CYCLE = 2 * PATTERNS; // slots until the display repeats exactly
 const KEEP_MS = 4000; // how long a pattern waits for a second one
 const LOST_MS = 500; // without the surface for this long, start over
 const FADE = 0.75; // weight of older repeats
+const AGREE = 0.3; // how alike two repeats of one pattern are at least
 const FLIPS = 5; // least certain spots to try the other way
 
 // Seen from an angle, the middle of the surface moves towards its far side
@@ -107,14 +108,15 @@ class Clock {
   }
 
   // Least squares over the frames of the slot, on top of earlier repeats.
-  fit() {
+  // With `fresh`, over this slot alone.
+  fit(fresh = false) {
     const { frames, slopes } = this;
     let mean = 0;
     for (const f of frames) mean += f.at / frames.length;
     const place = (this.slot % CYCLE + CYCLE) % CYCLE, k = place % PATTERNS, sign = place < PATTERNS ? 1 : -1;
     const old = this.sums[k];
     let weight = 0;
-    for (let j = 0; j < CELLS; j++) slopes[j] = sign * old[j];
+    for (let j = 0; j < CELLS; j++) slopes[j] = fresh ? 0 : sign * old[j];
     for (const { at, light } of frames) {
       const d = at - mean;
       weight += d * d;
@@ -125,12 +127,25 @@ class Clock {
 
   close() {
     if (this.frames.length < 2) return;
-    const { k, sign, weight } = this.fit();
+    const { k, sign, weight } = this.fit(true);
+    // The display may have moved on to its next code. Then the earlier
+    // repeats disagree with this slot and would only blur what follows.
+    const old = this.sums[k];
+    let same = 0, a = 0, b = 0, level = 0;
+    for (const v of this.slopes) level += v / CELLS;
+    for (let j = 0; j < CELLS; j++) {
+      const now = sign * (this.slopes[j] - level);
+      same += now * old[j];
+      a += now * now;
+      b += old[j] * old[j];
+    }
+    const keep = same > AGREE * Math.sqrt(a * b);
+    if (keep) for (let j = 0; j < CELLS; j++) this.slopes[j] += sign * old[j];
     // Common brightness changes (exposure) say nothing about the pattern.
     let mean = 0;
     for (const v of this.slopes) mean += v / CELLS;
     for (let j = 0; j < CELLS; j++) this.sums[k][j] = FADE * sign * (this.slopes[j] - mean);
-    this.weights[k] = FADE * (this.weights[k] + weight);
+    this.weights[k] = FADE * ((keep ? this.weights[k] : 0) + weight);
   }
 
   push(now, light) {
@@ -145,7 +160,11 @@ class Clock {
     const { weight } = this.fit();
     // Two frames closer than about 30 ms hardly differ.
     if (weight < 0.03) return null;
-    const found = decide(this.slopes);
+    let found = decide(this.slopes);
+    if (!found && weight >= 0.1) {
+      this.fit(true);
+      found = decide(this.slopes);
+    }
     if (found) found.start = this.offset + slot * SLOT_MS;
     return found;
   }
