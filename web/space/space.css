@@ -51,7 +51,7 @@ dialog label, dialog p { margin-top: 12px; }
   header { padding: 12px 4%; }
   .brand { font-size: 16px; gap: 6px; }
   .brand svg { width: 24px; }
-  nav button { padding-inline: 12px; }
+  nav button { padding-inline: 10px; }
   .actions button { padding-inline: 5px; }
 }
 #help { white-space: pre-wrap; overflow-wrap: anywhere; }
@@ -72,3 +72,6 @@ dialog label, dialog p { margin-top: 12px; }
 @media(max-width: 435px) {
   #shape { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
 }
+.facts { display: flex; gap: 28px; }
+.facts b { color: var(--mint); font-variant-numeric: tabular-nums; }
+#notice[data-tone=bad] { color: #ff9d95; }

@@ -29,9 +29,14 @@ function smooth(gray, n) {
   }
 }
 
-// Find a connected field of dots anywhere in the camera square. Small
+// A phone brightens the picture of a dark screen, and the room around it
+// comes up too. Things in the room can look like fields of dots, so several
+// are kept and the outline decides.
+const MOST = 4;
+
+// Find connected fields of dots anywhere in the camera square. Small
 // blocks bridge gaps between individual dots even when focus is soft.
-function findField(gray, n, STEP, minimum) {
+function findFields(gray, n, STEP, minimum) {
   const w = Math.floor(n / STEP);
   const low = new Uint8Array(w * w), high = new Uint8Array(w * w);
   const ranges = new Uint32Array(256);
@@ -51,9 +56,15 @@ function findField(gray, n, STEP, minimum) {
     ranges[max - min]++;
     if (max > top) top = max;
   }
-  // The flattest blocks show how much of the texture is only noise.
+  // The flattest blocks show how much of the texture is only noise. Black
+  // hides noise, so look at the blocks that are not black when there are
+  // enough of them: a wall behind a dark screen can be very grainy.
+  const lit = new Uint32Array(256);
+  let lits = 0;
+  for (let i = 0; i < low.length; i++) if (low[i] > 24) { lit[high[i] - low[i]]++; lits++; }
+  const [counts, need] = lits > w * w * 0.15 ? [lit, lits * 0.12] : [ranges, w * w * 0.08];
   let flat = 0;
-  for (let sum = 0; flat < 255; flat++) if ((sum += ranges[flat]) > w * w * 0.08) break;
+  for (let sum = 0; flat < 255; flat++) if ((sum += counts[flat]) > need) break;
   const texture = minimum ?? Math.max(5, 12 * Math.min(1, top / 200), Math.min(24, 1.7 * flat));
   const active = new Uint8Array(w * w);
   for (let y = 0; y < w; y++) for (let x = 0; x < w; x++) {
@@ -85,9 +96,9 @@ function findField(gray, n, STEP, minimum) {
       + raw[i - w - 1] + raw[i - w + 1] + raw[i + w - 1] + raw[i + w + 1];
     if (neighbours < 5) active[i] = 0;
   }
-  const queue = new Int32Array(w * w);
+  const queue = new Int32Array(w * w), outer = new Int32Array(w * w);
   const directions = [-w, -1, 1, w];
-  let best = 0, field = null;
+  const fields = [];
   for (let i = 0; i < active.length; i++) {
     if (!active[i]) continue;
     let count = 1, sx = 0, sy = 0, moment = 0;
@@ -104,14 +115,37 @@ function findField(gray, n, STEP, minimum) {
         queue[count++] = k + d;
       }
     }
-    if (count < 160 || count < best) continue;
+    if (count < 100) continue;
+    // Overexposed dots melt into plain patches without any texture. Count
+    // what the field encloses as part of it.
+    const own = new Uint8Array(active.length);
+    for (let j = 0; j < count; j++) own[queue[j]] = 1;
+    let end = 0;
+    const visit = k => { if (!own[k]) { own[k] = 2; outer[end++] = k; } };
+    for (let j = 0; j < w; j++) { visit(j); visit((w - 1) * w + j); visit(j * w); visit(j * w + w - 1); }
+    for (let j = 0; j < end; j++) {
+      const k = outer[j], x = k % w;
+      if (x) visit(k - 1);
+      if (x < w - 1) visit(k + 1);
+      if (k >= w) visit(k - w);
+      if (k < own.length - w) visit(k + w);
+    }
+    for (let k = 0; k < own.length; k++) {
+      if (own[k]) continue;
+      const x = k % w, y = Math.floor(k / w);
+      count++;
+      sx += x;
+      sy += y;
+      moment += x * x + y * y;
+    }
+    if (count < 160) continue;
     const x = sx / count, y = sy / count;
     const r = Math.sqrt(2 * (moment / count - x * x - y * y));
     if (count < 0.48 * Math.PI * r * r || r > w * 0.52) continue;
-    field = { x: (x + 0.5) * STEP, y: (y + 0.5) * STEP, r: r * STEP, angle: 0, aspect: 0, shear: 0 };
-    best = count;
+    fields.push({ count, x: (x + 0.5) * STEP, y: (y + 0.5) * STEP, r: r * STEP, angle: 0, aspect: 0, shear: 0 });
   }
-  return field && { field, low, high, w, STEP };
+  fields.sort((a, b) => b.count - a.count);
+  return { fields: fields.slice(0, MOST), low, high, w, STEP };
 }
 
 const rays = Array.from({ length: 128 }, (_, i) => {
@@ -120,25 +154,25 @@ const rays = Array.from({ length: 128 }, (_, i) => {
 });
 
 // Is the surface drawn in ink on a white screen, or in light on a dark one?
-// The background is the common level inside the outline, the dots are the
-// long tail on one side of it.
+// The screen just outside the outline shows the background. The inside
+// alone cannot tell: a phone overexposes a dark screen until the glowing
+// dots cover more of it than the gaps do.
 function onWhite(gray, n, pose) {
-  const histogram = new Uint32Array(256);
-  const r = Math.floor(pose.r * 0.55);
-  let count = 0;
-  for (let y = Math.max(0, Math.floor(pose.y) - r); y < Math.min(n, pose.y + r); y += 3) {
-    for (let x = Math.max(0, Math.floor(pose.x) - r); x < Math.min(n, pose.x + r); x += 3) {
-      histogram[gray[y * n + x]]++;
-      count++;
+  const middle = (values, q = 0.5) => values.sort((a, b) => a - b)[Math.floor(q * (values.length - 1))];
+  const around = [], inside = [];
+  for (const { x, y } of rays) {
+    for (const d of [1.17, 1.2, 1.23]) {
+      const u = Math.round(pose.x + d * pose.r * x), v = Math.round(pose.y + d * pose.r * y);
+      if (u >= 0 && v >= 0 && u < n && v < n) around.push(gray[v * n + u]);
     }
   }
-  const at = q => {
-    let i = 0;
-    for (let sum = histogram[0]; sum < q * count; sum += histogram[++i]);
-    return i;
-  };
-  const dark = at(0.02), middle = at(0.5), light = at(0.98);
-  return light - middle < middle - dark;
+  const r = Math.floor(pose.r * 0.55);
+  for (let y = Math.max(0, Math.floor(pose.y) - r); y < Math.min(n, pose.y + r); y += 3) {
+    for (let x = Math.max(0, Math.floor(pose.x) - r); x < Math.min(n, pose.x + r); x += 3) inside.push(gray[y * n + x]);
+  }
+  const dark = middle(inside, 0.02), light = middle(inside, 0.98);
+  const background = middle(around.length >= 40 ? around : inside);
+  return light - background < background - dark;
 }
 
 // Turn the image into the amount of ink (or light) of the dots alone, on
@@ -199,24 +233,32 @@ function isolate(gray, n, { low, high, w, STEP }, white, noise) {
 export function locate(gray, n) {
   let noise = grain(gray, n);
   const noisy = noise > 2;
-  const original = noisy ? gray.slice() : null;
+  const original = gray.slice();
   if (noisy) {
     smooth(gray, n);
     noise /= 3;
   }
+  const clean = noisy ? gray.slice() : original;
   // Look for a small, distant surface on a finer grid.
-  const found = findField(gray, n, 6) ?? findField(gray, n, 4);
-  if (found && found.field.r >= 44) {
-    const gain = isolate(gray, n, found, onWhite(gray, n, found.field), noise);
-    const pose = outline(gray, n, found.field, Math.max(7, 4.5 * noise * gain));
-    if (pose) return pose;
+  for (const step of [6, 4]) {
+    const found = findFields(clean, n, step);
+    for (const field of found.fields) {
+      if (field.r < 44) continue;
+      gray.set(clean);
+      const gain = isolate(gray, n, found, onWhite(clean, n, field), noise);
+      const pose = outline(gray, n, field, Math.max(7, 4.5 * noise * gain));
+      if (pose) return pose;
+    }
   }
   if (!noisy) return null;
   // Smoothing can wash out faint dots on a dark screen: try them as they are.
-  gray.set(original);
-  const faint = findField(gray, n, 6, 12);
-  if (!faint || faint.field.r < 44 || onWhite(gray, n, faint.field)) return null;
-  return outline(gray, n, faint.field, 7);
+  for (const field of findFields(original, n, 6, 12).fields) {
+    if (field.r < 44 || onWhite(original, n, field)) continue;
+    gray.set(original);
+    const pose = outline(gray, n, field, 7);
+    if (pose) return pose;
+  }
+  return null;
 }
 
 // The asymmetric silhouette gives scale and rotation without a border.

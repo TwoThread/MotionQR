@@ -32,6 +32,30 @@ code is accepted: 2 (default), 3 or 4. Two carry the whole ID, so there is no
 second in a clear picture, and more in a poor one. It guards against
 misreads; it does not make a code harder to copy.
 
+## Secure codes
+
+The Secure tab (`/space#secure`) shows codes signed by the server. The 64 bits
+are 10 bits of expiry time, 14 random bits and a 40-bit HMAC-SHA256 signature.
+A code lives 20 seconds, works once, and is replaced as soon as it is scanned.
+The scanner sends the code to `/api/token` and calls it genuine only when the
+server says so. Codes from the Design tab are not signed and are reported as
+such.
+
+Set these in the deployment's environment before protecting anything real.
+Until all three are set, the page says it is in demo mode.
+
+| Setting | Without it |
+|---|---|
+| `TOKEN_SECRET`: a long random string | the key is derived from deployment IDs, which are not real secrets |
+| `SCREEN_KEY`: another random string, typed once on each display | anyone can ask the server for a genuine code and show it elsewhere |
+| Upstash Redis | each server instance remembers used codes alone, so a code could be accepted twice |
+
+What it stops: made-up codes, photos, and recordings replayed after the code
+was used or expired. What it does not stop: someone relaying live video of the
+screen to a scanner elsewhere within the 20 seconds. And the message on the
+scanning phone is only for its owner. A door or a gate must act on the
+server's answer, not on what a phone shows.
+
 ## Files
 
 - `format.js`: ID to patterns and back. A pattern is 32 data bits, 2 bits for
@@ -42,14 +66,15 @@ misreads; it does not make a code harder to copy.
 - `reader.js`: turns 64 light levels per frame into patterns and the ID.
 - `camera.js`: feeds camera frames, zooming in on a small, distant code.
 - `studio.js`, `index.html`, `space.css`: the page.
+- `secure.js`: fetches signed codes for the display; `../api/_space.js` makes and checks them.
 - `vault.js`: optional encrypted notes, unchanged from Orbit.
 
-Tests: `node --test test/space.test.mjs` in `web/`.
+Tests: `node --test test/space.test.mjs test/space-secure.test.mjs` in `web/`.
 
 ## Limits
 
-- Tested with simulated cameras and in a desktop browser. Not yet tested on
-  physical phones.
-- Like Orbit, a recording can be replayed and nothing expires. For single-use
-  access, use Nova with its token server.
+- The white Cloud look reads on one real phone. The black Night look failed on
+  it; the fix for overexposed screens is tested only with simulated cameras.
+- Codes from the Design tab can be recorded and replayed, like Orbit codes.
+  Only the Secure tab shows signed, single-use codes.
 - A still photo cannot be read, because the data is in the motion.

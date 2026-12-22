@@ -9,7 +9,7 @@
 <body>
   <header>
     <a class="brand" href="/" aria-label="Motion QR home"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="20" cy="20" r="18" stroke-dasharray="9 3"/><circle cx="20" cy="20" r="12" stroke-dasharray="4 3"/><circle cx="20" cy="20" r="5" fill="currentColor"/></svg>Motion QR <span>/</span> Space</a>
-    <nav aria-label="Personal codes"><button id="designTab" aria-pressed="true">Design</button><button id="scanTab" aria-pressed="false">Scan</button></nav>
+    <nav aria-label="Personal codes"><button id="designTab" aria-pressed="true">Design</button><button id="secureTab" aria-pressed="false">Secure</button><button id="scanTab" aria-pressed="false">Scan</button></nav>
   </header>
   <main>
     <section class="viewer" aria-label="Animated code">
@@ -36,6 +36,18 @@
       </div>
       <p class="hint">Only the artwork and ID appear in the video. Use the same browser and passphrase to open your note. Clearing site data deletes your saved notes.</p>
     </section>
+    <section id="secure" hidden>
+      <div class="eyebrow">SPACE &nbsp; / &nbsp; SECURE</div>
+      <h1>One scan, one use.</h1>
+      <p>The server signs every code. A code works once, for a few seconds, and is replaced as soon as it is scanned.</p>
+      <p class="facts"><span>Next code in <b id="left">…</b></span><span>Scans <b id="scans">0</b></span></p>
+      <form id="keyForm" hidden>
+        <label>Screen key<input type="password" id="screenKey" autocomplete="off" required></label>
+        <div class="actions"><button class="primary">Show codes</button></div>
+      </form>
+      <p class="hint" id="demo" hidden>Demo mode. Do not use this for real access until the server setup in the Space guide is complete.</p>
+      <p class="hint">Scan it from another device: open this page there and choose Scan. Test scan here uses the code up, like any other scan.</p>
+    </section>
     <section id="scanner" hidden>
       <div class="eyebrow">SPACE &nbsp; / &nbsp; READER</div>
       <h1>Scan a mark.</h1>
@@ -47,7 +59,7 @@
       <p class="hint" id="needHelp">2 is fastest. With 3 or 4, more of the code must agree before it is accepted, and a scan takes longer.</p>
       <div class="actions"><button class="primary" id="camera">Start camera</button><button id="import">Open video</button></div>
       <input type="file" accept="video/*" id="file" hidden>
-      <p class="hint">Camera frames stay in this browser. Still photos, Orbit codes and ordinary QR codes won’t work.</p>
+      <p class="hint">Camera frames stay in this browser. The number of a code that is not saved here is sent to the server, which checks if it is genuine and unused. Still photos, Orbit codes and ordinary QR codes won’t work.</p>
     </section>
   </main>
   <dialog id="lock">
