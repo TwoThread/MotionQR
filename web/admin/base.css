@@ -1,0 +1,39 @@
+/* Shared by the dashboard, the door screen and the phone pass. */
+@font-face { font-family: Heebo; src: url("/admin/fonts/heebo-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+2000-206F, U+20AC, U+2122; }
+@font-face { font-family: Heebo; src: url("/admin/fonts/heebo-hebrew-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; unicode-range: U+0307-0308, U+0590-05FF, U+200C-2010, U+20AA, U+25CC, U+FB1D-FB4F; }
+:root {
+  --ink: #151515; --soft: #5f5e66; --line: #e4e3e8; --ground: #efefef; --card: #fff; --inset: #f4f4f5;
+  --lavender: #d0c8ee; --lavender-soft: #ece8f9; --pink: #f9d9ec; --violet: #6a4fc9;
+  --good: #1b6b3a; --good-soft: #dff2e4; --bad: #a8242f; --bad-soft: #fbe3e4; --warn: #7d5200; --warn-soft: #fbeccb;
+  --radius: 26px;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; background: var(--card); color: var(--ink); font: 400 15px/1.45 Heebo, system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+h1, h2, h3, p, ul, ol, dl, dd { margin: 0; padding: 0; }
+ul { list-style: none; }
+h1, h2, h3 { font-weight: 500; line-height: 1.15; letter-spacing: -.015em; text-wrap: balance; }
+h1 { font-size: 34px; } h2 { font-size: 23px; } h3 { font-size: 17px; }
+a { color: inherit; }
+button, input, select { font: inherit; color: inherit; letter-spacing: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: default; opacity: .45; }
+svg { flex: none; display: block; }
+:focus-visible { outline: 2px solid var(--violet); outline-offset: 2px; }
+.button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 42px; padding: 8px 18px; border: 0; border-radius: 99px; background: var(--inset); font-weight: 500; text-decoration: none; white-space: nowrap; transition: background .15s, transform .1s; }
+.button:hover:enabled, a.button:hover { background: #e7e6ea; }
+.button:active:enabled { transform: scale(.98); }
+.button.primary { background: var(--ink); color: #fff; }
+.button.primary:hover:enabled { background: #35343a; }
+.button.lavender { background: var(--lavender); }
+.button.lavender:hover:enabled, a.button.lavender:hover { background: #c0b6e6; }
+.button.light { background: #fff; color: var(--ink); }
+.button.danger { background: var(--bad); color: #fff; }
+.button.danger:hover:enabled { background: #8d1c26; }
+.button.quiet-danger { background: none; color: var(--bad); }
+.button.quiet-danger:hover:enabled { background: var(--bad-soft); }
+.button.text { background: none; padding-inline: 8px; }
+.error { color: var(--bad); font-size: 14px; }
+.error:empty { display: none; }
+.hint { color: var(--soft); font-size: 14px; }
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
