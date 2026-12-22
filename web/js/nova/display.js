@@ -4,6 +4,9 @@
 
 import qrcode from "../../vendor/qrcode.mjs";
 import { NovaCloud } from "./cloud.js";
+import { drawFlow } from "../orbit/flow-art.js";
+import { driftPhases } from "../orbit/drift-format.js";
+import { verificationId } from "../orbit/verification.js";
 
 const POLL_MS = 300;
 const NEXT_FRESH_MS = 25000; // a prefetched token must have this long to live
@@ -11,9 +14,14 @@ const $ = (id) => document.getElementById(id);
 const canvas = $("cloud");
 const ctx = canvas.getContext("2d");
 const params = new URLSearchParams(location.search);
-const theme = params.get("theme") === "dark" ? "dark" : "light";
-document.documentElement.classList.toggle("dark", theme === "dark");
-const cloud = new NovaCloud({ size: canvas.width, theme });
+const standalone = !$("verification");
+let theme = params.get("theme") === "dark" ? "dark" : "light";
+if (standalone) document.documentElement.classList.toggle("dark", theme === "dark");
+// The standalone Nova page keeps its round cloud for existing users.
+// Verify carries the very same type of server token in Orbit's motion format.
+let cloud = standalone ? new NovaCloud({ size: canvas.width, theme }) : null;
+let patterns;
+const design = { shape: "Cloud", motion: "Orbit" };
 
 let current = null;
 let scans = 0;
@@ -21,8 +29,17 @@ let rotating = false;
 let paused = false;
 let clock = 0;
 let last = performance.now();
+let active = false;
+let pollTimer, statusTimer, retryTimer, animation;
+let requests;
+const pause = standalone ? $("pause") : $("verifyPause");
 
 function flash(text, kind = "info") {
+  if (!standalone) {
+    $("notice").textContent = text;
+    $("notice").toggleAttribute("data-error", kind === "bad");
+    return;
+  }
   $("flash").textContent = text;
   $("flash").className = `flash ${kind}`;
 }
@@ -31,91 +48,111 @@ function flash(text, kind = "info") {
 // starts fading in at once instead of after a round trip to the server.
 let next = null;
 
-async function fetchToken() {
-  const res = await fetch("/api/token?format=nova", { cache: "no-store" });
+async function fetchToken(signal) {
+  const res = await fetch("/api/token?format=nova", { cache: "no-store", signal });
   if (!res.ok) throw new Error(`HTTP ${res.status}`);
   return res.json();
 }
 
-async function prefetch() {
+async function prefetch(signal) {
   try {
-    next = await fetchToken();
+    const token = await fetchToken(signal);
+    if (!signal.aborted) next = token;
   } catch {
-    next = null;
+    if (!signal.aborted) next = null;
   }
 }
 
 async function newToken(reason) {
-  if (rotating) return;
+  if (!active || rotating) return;
+  const { signal } = requests;
   rotating = true;
   try {
     const ready = next && next.expiresAt - Date.now() > NEXT_FRESH_MS ? next : null;
     next = null;
-    current = ready ?? (await fetchToken());
-    cloud.setToken(current.token, clock);
-    flash(reason || "הקוד מוכן לסריקה", reason ? "ok" : "info");
-    prefetch();
+    const issued = ready ?? (await fetchToken(signal));
+    if (signal.aborted) return;
+    current = issued;
+    if (standalone) cloud.setToken(current.token, clock);
+    else patterns = driftPhases(verificationId(current.token));
+    status();
+    flash(reason || (standalone ? "הקוד מוכן לסריקה" : "Ready to scan"), reason ? "ok" : "info");
+    prefetch(signal);
   } catch {
-    flash("לא הצלחתי לקבל קוד מהשרת, מנסה שוב…", "bad");
-    setTimeout(() => newToken(reason), 2000);
+    if (signal.aborted) return;
+    current = null;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    $("seconds").textContent = "…";
+    flash(standalone ? "לא הצלחתי לקבל קוד מהשרת, מנסה שוב…" : "Connection lost. Retrying…", "bad");
+    retryTimer = setTimeout(() => newToken(reason), 2000);
   } finally {
-    rotating = false;
+    if (!signal.aborted) rotating = false;
   }
 }
 
 let polling = false;
 async function poll() {
-  if (!current || rotating || polling) return;
+  if (!active || !current || rotating || polling) return;
+  const { signal } = requests;
   if (Date.now() >= current.expiresAt - 500) return newToken();
   polling = true;
   try {
     const token = current.token;
-    const res = await fetch(`/api/token?status=${encodeURIComponent(token)}`, { cache: "no-store" });
-    if ((await res.json()).used && current.token === token) {
+    const res = await fetch(`/api/token?status=${encodeURIComponent(token)}`, { cache: "no-store", signal });
+    if ((await res.json()).used && !signal.aborted && current?.token === token) {
       scans++;
-      await newToken(`✓ נסרק! הקוד נוצל והוחלף בחדש (${scans})`);
+      await newToken(standalone ? `✓ נסרק! הקוד נוצל והוחלף בחדש (${scans})` : "Scan verified · New code ready");
     }
   } catch {
     /* try again on the next poll */
   } finally {
-    polling = false;
+    if (!signal.aborted) polling = false;
   }
 }
 
 function status() {
   if (!current) return;
-  $("seconds").textContent = `${Math.max(0, Math.ceil((current.expiresAt - Date.now()) / 1000))} שנ׳`;
+  $("seconds").textContent = `${Math.max(0, Math.ceil((current.expiresAt - Date.now()) / 1000))}${standalone ? " שנ׳" : "s left"}`;
   $("count").textContent = String(scans);
 }
 
 function tick(now) {
   if (!paused) clock += now - last;
   last = now;
-  cloud.frame(clock);
-  cloud.draw(ctx);
-  requestAnimationFrame(tick);
+  if (current) {
+    if (standalone) {
+      cloud.frame(clock);
+      cloud.draw(ctx);
+    } else {
+      drawFlow(ctx, design, patterns, clock / 1000, clock / 1000);
+    }
+  }
+  animation = requestAnimationFrame(tick);
 }
 
-// Light (default) or dark: the cloud is built for one background, so switch
-// by reloading with the other theme (the server hands out a fresh token).
-$("theme").textContent = theme === "dark" ? "מצב בהיר" : "מצב כהה";
-$("theme").addEventListener("click", () => {
-  const next = new URLSearchParams(location.search);
-  if (theme === "dark") next.delete("theme");
-  else next.set("theme", "dark");
-  const q = next.toString();
-  location.search = q ? `?${q}` : "";
+function labels() {
+  if (standalone) $("theme").textContent = theme === "dark" ? "מצב בהיר" : "מצב כהה";
+  pause.setAttribute("aria-pressed", String(paused));
+  pause.textContent = paused ? (standalone ? "המשך" : "Play") : (standalone ? "השהיה" : "Pause");
+}
+
+if (standalone) $("theme").addEventListener("click", () => {
+  theme = theme === "dark" ? "light" : "dark";
+  cloud = new NovaCloud({ size: canvas.width, theme });
+  if (current) cloud.setToken(current.token);
+  document.documentElement.classList.toggle("dark", theme === "dark");
+  labels();
 });
 
-$("pause").addEventListener("click", () => {
+pause.addEventListener("click", () => {
   paused = !paused;
-  $("pause").setAttribute("aria-pressed", String(paused));
-  $("pause").textContent = paused ? "המשך" : "השהיה";
+  labels();
 });
+labels();
 
 // Test hook: render a given token at a given time without the API (`at`:
 // when it replaced the previous token, for the melt from one to the next).
-window.novaPreview = (token, t, at) => {
+if (standalone) window.novaPreview = (token, t, at) => {
   cloud.setToken(token, at);
   cloud.frame(t);
   cloud.draw(ctx);
@@ -123,7 +160,7 @@ window.novaPreview = (token, t, at) => {
 
 function drawPhoneQr() {
   const qr = qrcode(0, "M");
-  qr.addData(`${location.origin}/nova-scan${params.has("diag") ? "?diag=1" : ""}`);
+  qr.addData(`${location.origin}/orbit#scan`);
   qr.make();
   const n = qr.getModuleCount();
   const c = $("phoneQr");
@@ -137,9 +174,30 @@ function drawPhoneQr() {
 }
 drawPhoneQr();
 
-if (!params.has("offline")) {
+export function showVerification() {
+  if (active || (standalone && params.has("offline"))) return;
+  active = true;
+  requests = new AbortController();
+  last = performance.now();
   newToken();
-  setInterval(poll, POLL_MS);
-  setInterval(status, 500);
-  requestAnimationFrame(tick);
+  pollTimer = setInterval(poll, POLL_MS);
+  statusTimer = setInterval(status, 500);
+  animation = requestAnimationFrame(tick);
 }
+
+export function hideVerification() {
+  if (!active) return;
+  active = false;
+  requests.abort();
+  clearInterval(pollTimer);
+  clearInterval(statusTimer);
+  clearTimeout(retryTimer);
+  cancelAnimationFrame(animation);
+  rotating = polling = paused = false;
+  current = next = patterns = null;
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  $("seconds").textContent = "Preparing…";
+  labels();
+}
+
+if (standalone) showVerification();

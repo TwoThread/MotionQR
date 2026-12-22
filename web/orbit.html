@@ -9,16 +9,31 @@
 <body>
   <header>
     <a class="brand" href="/" aria-label="Motion QR home"><svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="20" cy="20" r="18" stroke-dasharray="9 3"/><circle cx="20" cy="20" r="12" stroke-dasharray="4 3"/><circle cx="20" cy="20" r="5" fill="currentColor"/></svg>Motion QR <span>/</span> Orbit</a>
-    <nav aria-label="Personal codes"><button id="designTab" aria-pressed="true">Design</button><button id="scanTab" aria-pressed="false">Scan</button></nav>
+    <nav aria-label="Orbit modes"><button id="designTab" aria-pressed="true">Personal</button><button id="verifyTab" aria-pressed="false">Verify</button><button id="scanTab" aria-pressed="false">Scan</button></nav>
   </header>
   <main>
     <section class="viewer" aria-label="Animated code">
       <div class="artwork">
         <canvas id="art" width="800" height="800" aria-label="Personal Orbit code"></canvas>
+        <canvas id="cloud" width="800" height="800" aria-label="Single-use Orbit Cloud code" hidden></canvas>
+        <div id="finder" hidden>
+          <svg viewBox="0 0 240 240" fill="none" stroke="currentColor" aria-hidden="true">
+            <circle cx="120" cy="120" r="104" opacity=".18" stroke-dasharray="2 6"/>
+            <circle cx="120" cy="120" r="73" opacity=".5" stroke-dasharray="4 8"/>
+            <circle cx="120" cy="120" r="44" opacity=".7"/>
+            <path d="M48 72V58q0-10 10-10h14m96 0h14q10 0 10 10v14M48 168v14q0 10 10 10h14m96 0h14q10 0 10-10v-14" stroke-width="3" stroke-linecap="round"/>
+            <circle cx="120" cy="120" r="9" fill="currentColor"/>
+          </svg>
+          <span>Orbit &nbsp; + &nbsp; Nova</span>
+        </div>
         <video id="video" muted playsinline hidden></video>
+        <div id="progress" hidden><div></div></div>
         <div id="guide" hidden aria-hidden="true"></div>
       </div>
       <div class="transport"><button id="pause">Pause</button><span id="tag"></span><button id="test">Test scan</button></div>
+      <div class="transport" id="verifyTransport" hidden>
+        <button id="verifyPause">Pause</button><span id="seconds">Preparing…</span><span class="eyebrow">Single use</span>
+      </div>
       <p id="notice" role="status"></p>
     </section>
     <section id="designer">
@@ -41,14 +56,25 @@
       </div>
       <p class="hint">Only the artwork and ID appear in the video. Use the same browser and passphrase to open your note. Clearing site data deletes your saved notes.</p>
     </section>
+    <section id="verification" hidden>
+      <div class="eyebrow">ORBIT &nbsp; / &nbsp; CLOUD</div>
+      <h1>Verify a scan.</h1>
+      <p>Show this moving code to another device. It changes after each successful scan or when the timer runs out.</p>
+      <div class="verified">Successful scans <output id="count">0</output></div>
+      <div class="phone">
+        <canvas id="phoneQr" width="176" height="176" aria-label="Link to the Orbit and Nova scanner"></canvas>
+        <div><strong>Open the scanner</strong><p class="hint">Scan this QR with your phone camera. Then tap Start camera and point it at the moving cloud.</p></div>
+      </div>
+      <p class="hint">Verification needs an internet connection. Pausing the animation keeps the timer running.</p>
+    </section>
     <section id="scanner" hidden>
       <div class="eyebrow">ORBIT &nbsp; / &nbsp; READER</div>
-      <h1>Scan a mark.</h1>
+      <h1>Scan a code.</h1>
       <div id="rate"></div>
-      <p>Keep the moving code in view. The guide follows Drift and Cloud automatically. For other styles, center the code in the square.</p>
+      <p>Center an animated Orbit or Nova code in the frame. The scanner detects the format automatically.</p>
       <div class="actions"><button class="primary" id="camera">Start camera</button><button id="import">Open video</button></div>
       <input type="file" accept="video/*" id="file" hidden>
-      <p class="hint">Camera frames stay in this browser. Still photos and ordinary QR codes won’t work.</p>
+      <p class="hint">Camera frames stay on this device. Personal IDs stay local. Verification and Nova codes send a single-use token to the server.</p>
     </section>
   </main>
   <dialog id="lock">

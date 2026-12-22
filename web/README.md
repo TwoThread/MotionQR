@@ -15,14 +15,14 @@ Vercel as a static site plus one serverless function.
   against the API, which answers ok / already_used / expired / unknown.
 - `/api/token`: issues, checks and redeems tokens (see `api/_tokens.js`).
 
-## Personal codes
+## Orbit and Nova
 
-Open `/orbit` to design an animated personal code and scan it with the Orbit reader. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
+Open `/orbit` for reusable personal codes or `/orbit#verify` for single-use codes in the same Orbit Cloud style. Use `/orbit#scan` for either type and for the original Nova cloud. See the [Orbit guide](ORBIT.md) for local storage, privacy and export details.
 
 ## Nova code
 
 `/nova` shows the single-use token as a soft, slowly turning cloud of blue
-particles (`?theme=dark` puts it on black), and `/nova-scan` reads it with
+particles (`?theme=dark` puts it on black), and `/nova-scan` opens the shared reader for
 the phone camera (or from a clip filmed with the phone).
 
 How it carries data. The cloud is split, invisibly, into 3 rings of 16, 32
@@ -50,13 +50,10 @@ has watched the cloud turn at that rate for about a third of a second, so a phot
 or a screenshot of the cloud is refused. A live video relay is not stopped
 this way, but each token works once and expires after 60 s.
 
-Diagnostics. While scanning, `/nova-scan` posts timing and detection
-counters to `/api/telemetry` every 2 s (`?diag=0` turns this off): frame
-rate, grab and read time per frame, why frames were not read, registration
-quality, decodes and when the cloud was first seen, decoded and accepted.
-No images, tokens or device identifiers are sent. Reports are kept in
-memory and written to the function log; `GET /api/telemetry` lists the
-ones the current instance holds.
+The shared reader shows timing, tracking and camera hints on the device.
+It does not upload camera samples or send telemetry. On a successful
+verification read it sends the token to `/api/token`. Orbit personal IDs,
+saved designs and notes stay local.
 
 ## Motion styles
 

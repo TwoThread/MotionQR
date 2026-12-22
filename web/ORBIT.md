@@ -6,13 +6,23 @@ Orbit is a personal animated code format for MotionQR. Open it in the browser th
 
 With Node.js 20 or newer, open a terminal in the extracted web folder and run `PORT=4182 npm run dev` on macOS or Linux. Open [Orbit Studio](http://localhost:4182/orbit). No dependency install is required. To run the tests, use `npm test`.
 
+## Choose a mode
+
+- **Personal** opens the original blue-on-white Orbit Cloud by default. It carries a reusable ID. Opening a saved design restores its original style.
+- **Verify** at `/orbit#verify` draws the same Cloud with a single-use Nova token. The display checks its status, counts successful scans and replaces the code after use or expiry. Tokens last up to 60 seconds from issuance, including any time prefetched.
+- **Scan** at `/orbit#scan` recognizes both modes and the original round Nova codes from `/nova`. The old `/nova-scan` link opens this scanner too. Use the phone camera to open the link from the small QR, then use the web scanner on the animated code.
+
+Each camera frame uses the display clock even if the browser's video timestamps stop advancing. The readers keep separate crops and motion history. A personal ID stays in the browser. For verification, the 16-byte payload is the ASCII prefix `MQ:NOV1:` followed by the eight-character Nova token. The scanner redeems only the token after reconstructing the complete payload. The original Nova format still requires a rotation check. Both camera scans and video imports can redeem tokens.
+
+The demo API needs shared Redis storage to enforce single use across server instances. With in-memory storage the display and scanner may reach different instances. Scanning proves that the server accepted a token, not who presented it. A recording of an unused token can be replayed before expiry.
+
 ## Design and scan
 
-1. Choose Mesh for a flowing particle code. Its cyan and violet colors carry data. For motion-only scanning choose **Drift**. Set the motion style and speed. Capsule, Dot and Diamond offer initials and custom colors. Choose **Test scan** to check the moving preview.
+1. Keep Cloud or choose Mesh for a flowing particle code. Its cyan and violet colors carry data. For motion-only scanning choose **Drift**. Set the motion style and speed. Capsule, Dot and Diamond offer initials and custom colors. Choose **Test scan** to check the moving preview.
 2. Select **Save design** to keep it in this browser. Select it again after editing. Use **New code** for a fresh ID. To reopen an existing design, choose its initials and ID from the saved codes menu.
 3. Optionally choose **Add private note** and use a unique passphrase. Adding a note also saves the current design.
 4. Choose **Export video** and keep the tab visible for six seconds. The video contains the artwork and identifier. The note stays in this browser.
-5. Choose **Scan → Open video** to read a clip. For camera scanning, play it on a second screen, choose **Start camera** and keep the whole animation in view. The guide follows Drift automatically. Center other styles in the square. Hold steady for about a second after the camera focuses. If a note matches, enter the passphrase. Choose **Lock** when finished.
+5. Choose **Scan → Open video** to read a clip. For camera scanning, play it on a second screen, choose **Start camera** and keep the whole animation in view. The guide follows Drift, Cloud and Nova automatically. Center other styles in the square. Hold steady for about a second after the camera focuses. If a note matches, enter the passphrase. Choose **Lock** when finished.
 
 ## How it works
 
@@ -26,16 +36,16 @@ Capsule, Dot and Diamond use four independently moving rings. Their patterns cha
 
 For Mesh and the ring styles, each of the eight patterns holds 16 bits of the 128-bit ID. Each pattern lasts 100 ms, so the sequence repeats every 0.8 seconds, independent of the animation speed slider. The camera requests 30 fps and the reader uses each available video frame. It can start anywhere in the loop and fill gaps on the next pass. It discards samples older than four seconds and ignores duplicates. Low light, glare, motion and camera focus can increase scan time.
 
-Earlier two-pattern videos with corner targets and fixed-ring circular clips still work in this reader. Use the updated reader for new circular exports. The scanner processes frames locally and makes no token API requests.
+Earlier two-pattern videos with corner targets and fixed-ring circular clips still work in this reader. Use the updated reader for new circular exports. Personal scans process frames locally and make no token API requests.
 
-## Limits
+## Personal code limits
 
 - Anyone with an Orbit reader can recognize a code, and recordings can be replayed. Changing a design keeps its ID, so older exports still match. This format is unsuitable for identity verification or single-use access.
 - Design settings and IDs are visible in local storage. Optional notes are encrypted using Web Crypto AES-GCM with a passphrase-derived key. Anyone with a copy of the saved record and the passphrase can read that note.
 - Return to the same browser profile, hostname and port. No cloud sync, backup or passphrase reset is provided. Clearing site data removes designs and notes. Keep a separate copy of important information.
 - Camera access requires permission and localhost or HTTPS. Export format and playback support depend on the browser. Live camera performance still needs testing on physical devices.
 
-## Cloud preview
+## Personal Cloud
 
 Open /orbit#cloud or choose Cloud in the Shape controls. Select Test scan to decode the moving canvas. To read a recording, choose Scan and Open video. Use this updated scanner on both devices for a camera test over HTTPS.
 

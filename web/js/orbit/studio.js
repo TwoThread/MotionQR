@@ -1,11 +1,13 @@
-import { OrbitCamera } from "./camera.js";
+import { UniversalCamera } from "./universal.js";
+import { tameExposure } from "../nova/scan.js";
+import { PREFIX } from "../nova/codec.js";
 import { driftPhases } from "./drift-format.js";
 import { meshPhases } from "./mesh-format.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
 import { newId, phases } from "./format.js";
 import { OpticalReader } from "./optical.js";
 import { seal, unseal } from "./vault.js";
-import { framePixels } from "../common.js";
+import { framePixels, redeem } from "../common.js";
 
 
 const $ = id => document.getElementById(id);
@@ -13,12 +15,18 @@ const art = $("art"), g = art.getContext("2d");
 const video = $("video"), scratch = document.createElement("canvas");
 const isFlow = shape => shape === "Drift" || shape === "Cloud";
 const isParticle = shape => shape === "Mesh" || isFlow(shape);
+const personalDefault = { ...DEFAULT, shape: "Cloud" };
 const KEY = "motionqr.orbit.v1.";
-let design = { ...DEFAULT }, id = newId(), frames = phases(id), particles = meshPhases(id), drift = driftPhases(id);
+let design = { ...personalDefault }, id = newId(), frames = phases(id), particles = meshPhases(id), drift = driftPhases(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let seconds = 0.3, motionTime = 0.3, last = 0, scanning = false, session = null;
 let saving = false, recording = false;
-const say = msg => { $("notice").textContent = msg; };
+let verifying = false, display, generation = 0;
+const looking = "Looking for Orbit or Nova…";
+const say = (msg, error = false) => {
+  $("notice").textContent = msg;
+  $("notice").toggleAttribute("data-error", error);
+};
 
 function read(key) {
   return JSON.parse(localStorage.getItem(KEY + key));
@@ -73,7 +81,7 @@ function switchCode(key) {
   frames = phases(id);
   particles = meshPhases(id);
   drift = driftPhases(id);
-  design = { ...DEFAULT, ...read(id)?.design };
+  design = { ...personalDefault, ...read(id)?.design };
   library();
   sync();
   say("");
@@ -175,8 +183,9 @@ $("store").onclick = () => {
 
 // Use the same optical reader for the preview, camera and exported videos.
 function stop() {
-  if (session?.callback != null) video.cancelVideoFrameCallback?.(session.callback);
+  generation++;
   session = null;
+  $("progress").hidden = true;
   $("guide").hidden = true;
   $("rate").textContent = "";
   video.srcObject?.getTracks().forEach(track => track.stop());
@@ -188,34 +197,57 @@ function stop() {
     video.load();
   }
   video.hidden = true;
-  art.hidden = false;
+  art.hidden = scanning || verifying;
+  $("finder").hidden = !scanning;
   $("camera").textContent = "Start camera";
   $("test").textContent = "Test scan";
   $("pause").disabled = false;
 }
 
+const novaHints = {
+  close: "Move back until the whole code fits in the frame.",
+  small: "Move closer to the code.",
+  contrast: "Lower the display brightness and hold steady.",
+  turning: "Nova detected · Checking rotation…",
+  still: "The code is still. Play the animation to continue."
+};
+
+async function verify({ token, kind }) {
+  const label = kind === "Nova" ? "Nova" : "Orbit Cloud";
+  stop();
+  const attempt = generation;
+  say(label + " detected · Checking the code…");
+  const status = await redeem(PREFIX + token);
+  if (attempt !== generation) return;
+  const messages = {
+    ok: label + " verified · Code used successfully.",
+    already_used: "This code has already been used. Scan the new code.",
+    expired: "This code expired. Scan the current code.",
+    unknown: "Unrecognized code. Try the current code."
+  };
+  say(messages[status] ?? "Could not verify the code. Check your connection and try again.", status !== "ok");
+  navigator.vibrate?.(status === "ok" ? 80 : [40, 60, 40]);
+}
+
 function sample(now) {
-  const source = session.preview ? art : video;
-  if (!session.camera && source === video && (!video.videoWidth || video.readyState < 2)) return;
   session.start ??= performance.now();
   session.progressAt ??= now;
-  const result = session.camera ? session.camera.poll(video, scratch, now)
-    : session.optics.push(framePixels(source, scratch, 480), 480, now, {
-      preview: session.preview ? design.shape : undefined
-    });
+  const result = session.preview
+    ? session.optics.push(framePixels(art, scratch, 480), 480, now, { preview: design.shape })
+    : session.camera.poll(video, scratch, now);
   if (session.camera) {
     const lastFrame = session.camera.lastFrame;
     if (lastFrame !== now) {
       if (!session.stalled && now - (lastFrame ?? session.start) > 1500) {
         session.stalled = true;
-        $("rate").textContent = "Waiting for camera frames";
-        say("The camera feed has stalled. Tap Stop, then Start camera to retry.");
+        $("rate").textContent = session.file ? "Waiting for motion" : "Waiting for camera frames";
+        say(session.file ? "Play a moving code to continue." : "The camera feed has stalled. Tap Stop, then Start camera to retry.");
       }
       return;
     }
     if (session.stalled || session.fpsAt == null) {
-      $("rate").textContent = "Camera active";
-      if (session.stalled) say("Looking for an Orbit code…");
+      $("rate").textContent = session.file ? "Reading video" : "Camera active";
+      if (session.stalled) say(looking);
       session.stalled = false;
       session.samples = 0;
       session.fpsAt = now;
@@ -235,7 +267,16 @@ function sample(now) {
       session.samples = 0;
       session.fpsAt = now;
     }
-    if (now - session.progressAt > 1400 && !session.hint) {
+    const progress = result?.count ? result.count / result.total
+      : now - session.optics.detected < 450 ? (session.count || 0) / (session.total || 1)
+      : session.camera.nova.reader.token ? session.camera.nova.reader.progress : 0;
+    $("progress").hidden = !progress;
+    if (progress) $("progress").firstElementChild.style.transform = "scaleX(" + progress + ")";
+    const hint = session.camera.hint;
+    if (!result && novaHints[hint] && (hint === "turning" || hint === "still" || now - session.progressAt > 900)) {
+      if (session.hint !== hint) say(novaHints[hint]);
+      session.hint = hint;
+    } else if (now - session.progressAt > 1400 && session.hint !== true) {
       session.hint = true;
       say(session.count && now - session.optics.detected < 1400
         ? "If the dots look washed out, lower the brightness on the other screen."
@@ -243,18 +284,21 @@ function sample(now) {
     }
   }
   if (!result) return;
+  if (result.token) return verify(result);
   const { key, count, total, kind } = result;
   if (!key) {
-    if (count !== session.count) {
+    if (count !== session.count || total !== session.total || kind !== session.kind) {
       session.progressAt = now;
       session.hint = false;
       session.count = count;
-      say(kind + " · " + count + " of " + total + " patterns. Hold steady…");
+      session.total = total;
+      session.kind = kind;
+      say("Orbit " + kind + " · " + count + " of " + total + " patterns. Hold steady…");
     }
     return;
   }
   const elapsed = ((performance.now() - session.start) / 1000).toFixed(2);
-  const timing = kind + " · " + total + "/" + total + " in " + elapsed + " s";
+  const timing = "Orbit " + kind + " · " + total + "/" + total + " in " + elapsed + " s";
   stop();
   say("Scan complete · " + timing);
   try {
@@ -268,18 +312,38 @@ function sample(now) {
   }
 }
 
-function mode(scan) {
+async function mode() {
+  if (recording) return;
+  scanning = location.hash === "#scan";
+  verifying = location.hash === "#verify";
+  const personal = !scanning && !verifying;
   stop();
-  scanning = scan;
-  $("designer").hidden = scan;
-  $("scanner").hidden = !scan;
-  $("designTab").setAttribute("aria-pressed", String(!scan));
-  $("scanTab").setAttribute("aria-pressed", String(scan));
-  $("pause").parentElement.hidden = scan;
+  if (!verifying) display?.hideVerification();
+  $("designer").hidden = !personal;
+  $("scanner").hidden = !scanning;
+  $("verification").hidden = $("cloud").hidden = $("verifyTransport").hidden = !verifying;
+  $("designTab").setAttribute("aria-pressed", String(personal));
+  $("scanTab").setAttribute("aria-pressed", String(scanning));
+  $("verifyTab").setAttribute("aria-pressed", String(verifying));
+  $("pause").parentElement.hidden = !personal;
   say("");
+  if (verifying) {
+    try {
+      display ??= await import("../nova/display.js");
+      if (verifying) display.showVerification();
+    } catch {
+      if (verifying) say("Could not load verification. Check your connection and refresh.", true);
+    }
+  } else if (personal) {
+    if (location.hash === "#cloud") design.shape = "Cloud";
+    if (location.hash === "#drift") design.shape = "Drift";
+    sync();
+  }
 }
-$("scanTab").onclick = () => mode(true);
-$("designTab").onclick = () => mode(false);
+$("scanTab").onclick = () => { location.hash = "scan"; };
+$("verifyTab").onclick = () => { location.hash = "verify"; };
+$("designTab").onclick = () => { location.hash = "personal"; };
+window.addEventListener("hashchange", mode);
 $("test").onclick = () => {
   if (session) { stop(); say(""); return; }
   paused = false;
@@ -292,11 +356,11 @@ $("test").onclick = () => {
 
 async function start(file) {
   stop();
-  const camera = file ? null : new OrbitCamera();
-  const active = { optics: camera?.optics ?? new OpticalReader(), camera, samples: 0 };
+  const camera = new UniversalCamera(document.createElement("canvas"));
+  const active = { optics: camera.optics, camera, samples: 0, file: !!file };
   session = active;
   $("camera").textContent = "Stop";
-  say("Looking for an Orbit code…");
+  say(looking);
   try {
     if (file) video.src = URL.createObjectURL(file);
     else {
@@ -305,30 +369,22 @@ async function start(file) {
       } });
       if (session !== active) return stream.getTracks().forEach(track => track.stop());
       video.srcObject = stream;
+      void tameExposure(stream.getVideoTracks()[0]);
       $("rate").textContent = "Starting camera…";
     }
-    art.hidden = true;
+    $("finder").hidden = true;
     video.hidden = false;
     $("guide").style.transform = "";
     $("guide").classList.remove("tracking");
-    $("guide").hidden = !active.camera;
+    $("guide").hidden = false;
     await video.play();
-    if (session !== active || camera || !video.requestVideoFrameCallback) return;
-    const onFrame = (now, metadata) => {
-      if (session !== active) return;
-      // Use the frame timestamp so a busy UI thread does not distort
-      // the motion interval. Queue the next callback before decoding.
-      active.callback = video.requestVideoFrameCallback(onFrame);
-      sample(Number.isFinite(metadata?.mediaTime) ? metadata.mediaTime * 1000 : now);
-    };
-    active.callback = video.requestVideoFrameCallback(onFrame);
   } catch {
     if (session !== active) return;
     stop();
     say(file ? "Could not play that video." : "Camera unavailable. Check permissions or open a video.");
   }
 }
-video.onended = () => { if (session) { stop(); say("No complete code found. Try a longer clip."); } };
+video.onended = () => { if (session?.file) { stop(); say("No complete code found. Try a longer clip."); } };
 $("camera").onclick = () => { if (session) { stop(); say(""); } else start(); };
 $("import").onclick = () => $("file").click();
 $("file").onchange = e => {
@@ -388,7 +444,7 @@ $("export").onclick = () => {
 let sampledAt = 0;
 function animate(now) {
   if (isFlow(design.shape) || now - last >= 1000 / 64) {
-    if (!paused && !scanning) {
+    if (!paused && !scanning && !verifying) {
       const dt = Math.min(0.1, (now - last) / 1000);
       seconds += dt;
       motionTime += dt * design.speed;
@@ -397,8 +453,7 @@ function animate(now) {
     last = now;
   }
   const previewDue = session?.preview && now - sampledAt >= 1000 / 32;
-  const videoDue = session && !session.camera && !session.preview && !video.requestVideoFrameCallback && video.currentTime !== session.mediaTime;
-  if (session?.camera && video.srcObject) {
+  if (session?.camera && (video.srcObject || session.file)) {
     try {
       sample(now);
     } catch (error) {
@@ -406,8 +461,7 @@ function animate(now) {
       stop();
       say("Could not read the camera image. Restart the camera or open a video.");
     }
-  } else if (previewDue || videoDue) {
-    if (videoDue) session.mediaTime = video.currentTime;
+  } else if (previewDue) {
     sampledAt = now;
     if (session.preview && now - session.start > 6000) {
       stop();
@@ -416,9 +470,6 @@ function animate(now) {
   }
   requestAnimationFrame(animate);
 }
-if (window.location?.hash === "#cloud") design.shape = "Cloud";
-if (window.location?.hash === "#drift") design.shape = "Drift";
 library();
-sync();
-if (window.location?.hash === "#scan") mode(true);
+mode();
 requestAnimationFrame(animate);
