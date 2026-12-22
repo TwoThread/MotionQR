@@ -1,4 +1,5 @@
-import { lowContrast } from "/space/art.js";
+import { PALETTES, lowContrast } from "/space/art.js";
+import { sphereGradient } from "/space/sphere.js";
 import { api } from "./api.js";
 import { DEFAULT_DESIGN, cloud, testScan } from "./cloud.js";
 import { h, icon } from "./dom.js";
@@ -7,7 +8,9 @@ import { button, busy, confirmDialog, count, dialog, empty, field, form, input, 
 const PRESETS = [
   ["Blue", "Cloud", "#33a5ef", "#3381da", "#ffffff"], ["Violet", "Cloud", "#6d4fd8", "#a2389b", "#ffffff"], ["Forest", "Cloud", "#0d7a5f", "#4b7a12", "#ffffff"], ["Sunset", "Cloud", "#d3372b", "#b0480a", "#fffaf2"],
   ["Ink", "Cloud", "#151515", "#4a4a55", "#ffffff"], ["Lilac", "Cloud", "#5a3fc0", "#8a2f86", "#e6e0f8"], ["Night", "Night", "#8f86ff", "#5fd0dc", "#000000"], ["Gold", "Night", "#ffce5c", "#ff9d6b", "#0b0b0f"],
+  ["Neon sphere", "Sphere", ...Object.values(PALETTES.Sphere)], ["Orchid sphere", "Sphere", "#9b55ed", "#ff9be8", "#130421"],
 ];
+const LOOKS = [["Cloud", "Soft cloud"], ["Night", "Glowing"], ["Sphere", "Sphere"]];
 const isDark = hex => { const n = parseInt(hex.slice(1), 16); return (77 * (n >> 16) + 150 * ((n >> 8) & 255) + 29 * (n & 255)) / 256 < 128; };
 
 /** The display at the door, as people see it. */
@@ -37,8 +40,11 @@ function editDesign(record, ctx) {
     return { holder, set };
   };
   const colours = { start: colour("start"), end: colour("end"), background: colour("background") };
+  const paint = colors => { for (const key of Object.keys(colours)) colours[key].set(colors[key]); };
+  const blend = h("p", { class: "hint" }, "The original Sphere blends violet, pink and gold. With a dot colour of your own it blends the two you choose.");
   function update() {
     tested++;
+    blend.hidden = design.shape !== "Sphere" || sphereGradient(design.colors).length === 2;
     face.show(design);
     const poor = lowContrast(design.colors);
     verdict.className = `verdict ${poor ? "bad" : isDark(design.colors.background) ? "warn" : "good"}`;
@@ -56,18 +62,20 @@ function editDesign(record, ctx) {
     const time = seconds => (seconds === null ? "not read" : `read in ${seconds.toFixed(1)} s`);
     verdict.replaceChildren(icon(good === null || poor === null ? "warn" : "check", 18), h("p", {}, h("b", {}, `Close and bright: ${time(good)}. Far and dim: ${time(poor)}.`), " Simulated camera. A real phone can differ."));
   }) });
-  const shape = h("div", {}), paintShape = () => shape.replaceChildren(segmented("Look", [["Cloud", "Soft cloud"], ["Night", "Glowing"]], design.shape, value => { design.shape = value; update(); }));
+  const kept = {}; // each look comes back with the colours it had
+  const wear = look => { kept[design.shape] = { ...design.colors }; design.shape = look; };
+  const shape = h("div", {}), paintShape = () => shape.replaceChildren(segmented("Look", LOOKS, design.shape, value => { wear(value); paint(kept[value] ?? PALETTES[value]); }));
   paintShape();
   const presets = h("div", { class: "presets" }, PRESETS.map(([name, look, start, end, background]) => {
-    const swatch = h("i"); swatch.style.background = `linear-gradient(135deg, ${start}, ${end})`; swatch.style.borderColor = background;
-    return h("button", { type: "button", onclick: () => { design.shape = look; paintShape(); colours.start.set(start); colours.end.set(end); colours.background.set(background); } }, swatch, name);
+    const swatch = h("i"); swatch.style.background = `linear-gradient(135deg, ${(look === "Sphere" ? sphereGradient({ start, end }) : [start, end]).join(", ")})`; swatch.style.borderColor = background;
+    return h("button", { type: "button", onclick: () => { wear(look); paintShape(); paint({ start, end, background }); } }, swatch, name);
   }));
   const speed = h("input", { type: "range", min: 0.6, max: 1.6, step: 0.1, value: design.speed, oninput: event => { design.speed = Number(event.target.value); update(); } });
   const words = key => ({ value: design[key], oninput: event => { design[key] = event.target.value; update(); } });
   const box = dialog(record ? record.name : "New design", h("div", { class: "design-editor" }, h("div", {}, face.node, h("div", { class: "actions" }, test), verdict), form([
     field("name", "Design name", input({ value: design.name, maxlength: 40, autofocus: !record })),
     h("div", { class: "field" }, h("span", { class: "label" }, "Start from"), presets),
-    h("div", { class: "field", "data-field": "colors" }, h("div", { class: "colours" }, Object.values(colours).map(({ holder }) => holder)), h("p", { class: "error" })),
+    h("div", { class: "field", "data-field": "colors" }, h("div", { class: "colours" }, Object.values(colours).map(({ holder }) => holder)), blend, h("p", { class: "error" })),
     h("div", { class: "field" }, h("span", { class: "label" }, "Look"), shape),
     h("div", { class: "field" }, h("span", { class: "label" }, "Movement"), segmented("Movement", [["Orbit", "Orbit"], ["Bloom", "Bloom"], ["Wave", "Wave"]], design.motion, value => { design.motion = value; update(); })),
     field("speed", "Speed of the drift", speed, "Changes the feel. It does not change how fast a scan is."),

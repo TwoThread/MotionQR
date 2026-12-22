@@ -1,12 +1,15 @@
-// Storage for the dashboard: plain Redis commands, sent to Upstash over REST.
+// Storage for the dashboard: plain Redis commands. They go to a Redis on the
+// same machine when REDIS_SOCKET names its socket, or to Upstash over REST.
 //
-// Without Redis, a small in-memory stand-in runs the same commands. It is for
+// Without either, a small in-memory stand-in runs the same commands. It is for
 // local development and tests only: on Vercel the API refuses to work without
 // a real store (see config.js), because each instance would have its own data.
 
+import { transaction } from "./socket.js";
+
 const url = () => process.env.KV_REST_API_URL || process.env.UPSTASH_REDIS_REST_URL;
 const token = () => process.env.KV_REST_API_TOKEN || process.env.UPSTASH_REDIS_REST_TOKEN;
-export const hasRedis = () => Boolean(url() && token());
+export const hasRedis = () => Boolean(process.env.REDIS_SOCKET || (url() && token()));
 
 const PREFIX = "mqa:";
 
@@ -17,6 +20,7 @@ export async function run(...commands) {
     return [name, ...args.map((arg, i) => (i < count ? PREFIX + arg : String(arg)))];
   });
   if (!hasRedis()) return prefixed.map(memory);
+  if (process.env.REDIS_SOCKET) return transaction(process.env.REDIS_SOCKET, prefixed);
   const res = await fetch(`${url()}/multi-exec`, {
     method: "POST",
     headers: { Authorization: `Bearer ${token()}`, "Content-Type": "application/json" },

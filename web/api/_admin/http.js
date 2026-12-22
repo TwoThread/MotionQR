@@ -37,9 +37,12 @@ function checkOrigin({ headers }) {
   if (!/^application\/json\b/.test(headers["content-type"] ?? "")) throw new Refusal(415, "bad_request");
 }
 
-/** The caller's address. Vercel overwrites x-real-ip, so a caller cannot choose it. */
+/**
+ * The caller's address. Vercel, and our own proxy (BEHIND_PROXY), overwrite
+ * x-real-ip, so a caller cannot choose it. Otherwise the header is ignored.
+ */
 export const addressOf = req =>
-  (process.env.VERCEL && req.headers["x-real-ip"]) || req.socket?.remoteAddress || "local";
+  ((process.env.VERCEL || process.env.BEHIND_PROXY) && req.headers["x-real-ip"]) || req.socket?.remoteAddress || "local";
 
 export function cookie(req, name) {
   for (const part of (req.headers.cookie ?? "").split(";")) {

@@ -7,6 +7,9 @@ const scrypt = promisify(crypto.scrypt);
 
 export const newId = () => crypto.randomBytes(9).toString("base64url");
 export const newToken = () => crypto.randomBytes(32).toString("base64url");
+/** 120 random bits to copy by eye: no 0/o, 1/l/i or capitals. */
+export const readablePassword = () =>
+  Array.from(crypto.randomBytes(24), byte => "abcdefghjkmnpqrstuvwxyz23456789+"[byte & 31]).join("");
 export const sha256 = text => crypto.createHash("sha256").update(text).digest("base64url");
 export const same = (a, b) => crypto.timingSafeEqual(Buffer.from(sha256(a)), Buffer.from(sha256(b)));
 

@@ -1,0 +1,39 @@
+# HTTPS in front of the app, with an automatic certificate. The domain is
+# proxied by Cloudflare, so nobody else has a reason to connect here. The
+# server has only IPv6, so these are Cloudflare's IPv6 ranges, from
+# https://www.cloudflare.com/ips-v6
+{
+	admin off
+	servers {
+		protocols h1 h2
+		trusted_proxies static 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+		client_ip_headers CF-Connecting-IP
+		timeouts {
+			read_body 10s
+			read_header 10s
+			idle 2m
+		}
+	}
+}
+
+{$DOMAIN} {
+	@others not remote_ip 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32
+	abort @others
+
+	encode zstd gzip
+	request_body {
+		max_size 5MB
+	}
+	header -Server
+	# Without "private", Cloudflare tells browsers to keep scripts for four
+	# hours, and an update would mix old and new files.
+	@files not path /api/*
+	header @files >Cache-Control "private, no-cache"
+	# Drops the scripts that browsers kept before that was so
+	@pages path /admin /admin/ /door /door/ /pass /pass/
+	header @pages Clear-Site-Data "\"cache\""
+	reverse_proxy unix//run/motionqr/app.sock {
+		# overwritten, so that a visitor cannot choose their own address
+		header_up X-Real-IP {client_ip}
+	}
+}

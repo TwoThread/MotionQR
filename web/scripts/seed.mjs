@@ -26,13 +26,14 @@ export async function seed() {
     { name: "Blue cloud", shape: "Cloud", motion: "Orbit", colors: { start: "#33a5ef", end: "#3381da", background: "#ffffff" }, title: "Welcome", subtitle: "Open your pass and scan" },
     { name: "Brand violet", shape: "Cloud", motion: "Wave", colors: { start: "#6d4fd8", end: "#a2389b", background: "#ffffff" }, title: "Good to see you", subtitle: "Scan to enter" },
     { name: "Night", shape: "Night", motion: "Bloom", colors: { start: "#8f86ff", end: "#5fd0dc", background: "#000000" }, title: "", subtitle: "Scan to enter" },
+    { name: "Neon sphere", shape: "Sphere", motion: "Orbit", colors: { start: "#492fea", end: "#ffde60", background: "#000000" }, title: "Welcome", subtitle: "Scan to enter" },
   ].map(design => ({ id: id(design.name), speed: 1, createdAt: now, ...design }));
   for (const design of designs) await put("designs", design);
 
   const places = [["Main entrance", "Downtown"], ["Weights room", "Downtown"], ["Yoga studio", "Downtown"], ["Staff room", "Downtown"], ["Main entrance", "Harbour"], ["Pool", "Harbour"], ["Car park", "Harbour"], ["Side entrance", "Hilltop"]];
   const screens = [];
   for (const [i, [name, site]] of places.entries()) {
-    const screen = { id: id(name + site), name: i === 4 ? "Harbour entrance" : name, site, note: "", status: i === 6 ? "disabled" : "active", designId: designs[i % 3].id, keyHash: i === 7 ? null : sha256(name), createdAt: now };
+    const screen = { id: id(name + site), name: i === 4 ? "Harbour entrance" : name, site, note: "", status: i === 6 ? "disabled" : "active", designId: designs[i % designs.length].id, keyHash: i === 7 ? null : sha256(name), createdAt: now };
     screens.push(await put("screens", screen));
     if (i < 6) await one("SET", `seen:${screen.id}`, i === 5 ? now - 54e5 : now + 36e5);
   }

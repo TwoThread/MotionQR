@@ -1,5 +1,5 @@
 // Decides what to show: setup, sign-in or a page of the dashboard.
-import { codePage, linkPage, loginPage, mfaPage, notConfigured, setupPage } from "./auth.js";
+import { codePage, linkPage, loginPage, mfaPage, newPasswordPage, notConfigured } from "./auth.js";
 import { h, icon, logo } from "./dom.js";
 import { activityPage } from "./page-activity.js";
 import { designsPage } from "./page-designs.js";
@@ -48,7 +48,7 @@ async function begin() {
     return show(error.code === "not_configured" ? notConfigured(error.needs) : h("main", { class: "auth" }, h("section", { class: "auth-card" }, empty("Cannot reach the server", error.message, button("Try again", { kind: "primary", onclick: begin })))));
   }
   if (state.stage === "in") return shell();
-  show(state.stage === "setup" ? setupPage() : state.stage === "mfa" ? codePage() : state.stage === "mfa_setup" ? await mfaPage() : loginPage());
+  show(state.stage === "new_password" ? newPasswordPage() : state.stage === "mfa" ? codePage() : state.stage === "mfa_setup" ? await mfaPage() : loginPage());
 }
 
 function shell() {

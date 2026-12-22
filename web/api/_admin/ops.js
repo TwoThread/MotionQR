@@ -210,7 +210,7 @@ const WRITES = {
     const speed = Math.round(input.speed * 10) / 10;
     if (!(speed >= 0.6 && speed <= 1.6)) throw invalid("speed");
     return store(ctx, "designs", before, {
-      ...before, name: check.text(input, "name", { max: 40 }), shape: check.choice(input, "shape", ["Cloud", "Night"]), motion: check.choice(input, "motion", ["Orbit", "Bloom", "Wave"]),
+      ...before, name: check.text(input, "name", { max: 40 }), shape: check.choice(input, "shape", ["Cloud", "Night", "Sphere"]), motion: check.choice(input, "motion", ["Orbit", "Bloom", "Wave"]),
       speed, colors: readColors(input), title: check.text(input, "title", { min: 0, max: 60 }), subtitle: check.text(input, "subtitle", { min: 0, max: 100 }),
     }, "designs.save");
   }],
