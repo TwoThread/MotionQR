@@ -24,6 +24,14 @@ codes), but they are an identifier, not a secret.
 
 Space and Orbit codes are different formats: each scanner reads only its own.
 
+## Patterns to read
+
+The scanner has a slider for how many different patterns must agree before a
+code is accepted: 2 (default), 3 or 4. Two carry the whole ID, so there is no
+1, and the display only has four. Each extra pattern adds about an eighth of a
+second in a clear picture, and more in a poor one. It guards against
+misreads; it does not make a code harder to copy.
+
 ## Files
 
 - `format.js`: ID to patterns and back. A pattern is 32 data bits, 2 bits for

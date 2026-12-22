@@ -45,8 +45,8 @@ function film(pixels, { cover = 0.7, lean = 0, gain = 0.85, glare = 0, noise = 6
 }
 
 /** Seconds until the ID is read, or null. */
-function scan(camera = {}, { fps = 30, start = 1.19, seconds = 2, drop = 0, frames = patterns(id), render = draw, freeze = false, ...design } = {}) {
-  const g = screen(), reader = new SpaceReader(), rand = random(7);
+function scan(camera = {}, { fps = 30, start = 1.19, seconds = 2, drop = 0, frames = patterns(id), render = draw, freeze = false, need, ...design } = {}) {
+  const g = screen(), reader = new SpaceReader(need), rand = random(7);
   for (let i = 0; i < seconds * fps; i++) {
     const t = i / fps;
     if (!freeze || !i) render(g, frames, { ...DEFAULT, ...design }, start + t);
@@ -115,6 +115,22 @@ for (const [name, camera, options] of [
     assert.ok(time !== null && time < 1.5, String(time));
   });
 }
+
+test("asking for more patterns waits until that many agree", () => {
+  const times = [2, 3, 4].map(need => scan({}, { need }));
+  assert.ok(times.every(time => time !== null && time < 1.2), String(times));
+  assert.ok(times[0] < times[1] && times[1] < times[2], String(times));
+});
+
+test("a pattern seen twice, or from another ID, does not count as agreement", () => {
+  const reader = new SpaceReader(3);
+  const see = (key, index, slot) => reader.collect({ ...parsePattern(patterns(key)[index].map(bit => bit ^ (index & 1))), start: slot * 125 }, slot * 125);
+  assert.deepEqual(see(id, 0, 0), { id: null, count: 1 });
+  assert.deepEqual(see(id, 1, 1), { id, count: 2 });
+  assert.deepEqual(see(id, 1, 9), { id, count: 2 });
+  assert.equal(see("0123456789abcdef", 2, 10).count, 1);
+  assert.deepEqual(see(id, 2, 10), { id, count: 3 });
+});
 
 test("a still picture is never read", () => {
   for (const start of [0.2, 0.5, 1.4]) assert.equal(scan({}, { freeze: true, seconds: 3, start }), null);

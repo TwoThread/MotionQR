@@ -7,6 +7,7 @@
 
 export const ID_HEX = 16; // hex digits in an ID
 export const PATTERNS = 4;
+export const MIN_PATTERNS = 2; // enough to rebuild the ID
 export const PATTERNS_PER_SECOND = 8;
 export const SLOT_MS = 1000 / PATTERNS_PER_SECOND;
 export const CELLS = 64;

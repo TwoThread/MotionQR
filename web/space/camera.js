@@ -6,12 +6,15 @@ const SIZE = 480;
 // Keep the video preview full-size. Once a small silhouette is found,
 // sample its region directly from the camera's higher-resolution frame.
 export class SpaceCamera {
-  reader = new SpaceReader();
   region = null;
   target = null;
   lastRead = -Infinity;
   lastFrame = null;
   previous = null;
+
+  constructor(need) {
+    this.reader = new SpaceReader(need);
+  }
 
   // Drive live capture from the display clock. A playing camera preview
   // can have a frozen mediaTime or never fire requestVideoFrameCallback.

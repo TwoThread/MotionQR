@@ -1,7 +1,7 @@
 // Space Studio: design, export and scan Space codes. Based on Orbit Studio.
 import { SpaceCamera } from "./camera.js";
 import { DEFAULT, draw, SHAPES, MOTIONS } from "./art.js";
-import { newId, patterns, validId } from "./format.js";
+import { MIN_PATTERNS, PATTERNS, newId, patterns, validId } from "./format.js";
 import { SpaceReader } from "./reader.js";
 import { seal, unseal } from "./vault.js";
 import { framePixels, grayscale } from "../js/common.js";
@@ -10,6 +10,7 @@ const $ = id => document.getElementById(id);
 const art = $("art"), g = art.getContext("2d");
 const video = $("video"), scratch = document.createElement("canvas");
 const KEY = "motionqr.space.v1.";
+const NEED_KEY = "motionqr.space.need";
 let design = { ...DEFAULT }, id = newId(), frames = patterns(id);
 let paused = matchMedia("(prefers-reduced-motion: reduce)").matches;
 let seconds = 0.3, motionTime = 0.3, last = 0, scanning = false, session = null;
@@ -77,6 +78,20 @@ $("speed").oninput = e => {
   design.speed = Number(e.target.value);
   $("readSpeed").textContent = design.speed.toFixed(1) + "×";
   repaint();
+};
+// How many patterns a scan reads before it accepts a code. Remembered in
+// this browser, and applied at once when a scan is running.
+let need = MIN_PATTERNS;
+function setNeed(value) {
+  need = Math.min(PATTERNS, Math.max(MIN_PATTERNS, Math.round(Number(value)) || MIN_PATTERNS));
+  $("need").value = need;
+  $("readNeed").textContent = need + " of " + PATTERNS;
+  if (session) session.reader.need = need;
+}
+try { setNeed(localStorage.getItem(NEED_KEY)); } catch { setNeed(MIN_PATTERNS); }
+$("need").oninput = e => {
+  setNeed(e.target.value);
+  try { localStorage.setItem(NEED_KEY, need); } catch { /* not remembered */ }
 };
 $("new").onclick = () => switchCode(newId());
 $("library").onchange = e => switchCode(e.target.value);
@@ -236,7 +251,7 @@ function sample(now) {
     return;
   }
   const elapsed = ((performance.now() - session.start) / 1000).toFixed(2);
-  const timing = "read in " + elapsed + " s";
+  const timing = total + " patterns, read in " + elapsed + " s";
   stop();
   say("Scan complete · " + timing);
   try {
@@ -266,7 +281,7 @@ $("test").onclick = () => {
   if (session) { stop(); say(""); return; }
   paused = false;
   sync();
-  session = { reader: new SpaceReader(), preview: true, start: performance.now() };
+  session = { reader: new SpaceReader(need), preview: true, start: performance.now() };
   $("test").textContent = "Stop scan";
   $("pause").disabled = true;
   say("Reading the animation…");
@@ -274,8 +289,8 @@ $("test").onclick = () => {
 
 async function start(file) {
   stop();
-  const camera = file ? null : new SpaceCamera();
-  const active = { reader: camera?.reader ?? new SpaceReader(), camera, samples: 0 };
+  const camera = file ? null : new SpaceCamera(need);
+  const active = { reader: camera?.reader ?? new SpaceReader(need), camera, samples: 0 };
   session = active;
   $("camera").textContent = "Stop";
   say("Looking for a Space code…");
