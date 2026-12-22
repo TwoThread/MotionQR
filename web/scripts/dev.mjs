@@ -21,7 +21,8 @@ http
     if (url.pathname === "/api/telemetry") return telemetry(req, res);
     if (url.pathname === "/api/sample") return sample(req, res);
     let p = url.pathname === "/" ? "/index.html" : url.pathname;
-    if (!path.extname(p)) p += ".html"; // like cleanUrls on Vercel
+    // like cleanUrls on Vercel: /scan is scan.html, /space is space/index.html
+    if (!path.extname(p)) p = fs.existsSync(path.join(root, p + ".html")) ? p + ".html" : path.join(p, "index.html");
     const file = path.join(root, p);
     if (!file.startsWith(root + path.sep) || file.includes(`${path.sep}api${path.sep}`) || !fs.existsSync(file)) {
       res.statusCode = 404;
