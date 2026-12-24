@@ -1,12 +1,10 @@
 // The dashboard on a server of our own, behind a proxy that adds HTTPS (see
 // deploy/). Serves the dashboard, the door display, the pass and the API, and
-// not the demo pages or the scanner diagnostics.
+// not the demo pages.
 import fs from "node:fs";
-import { createSite } from "./site.mjs";
+import { createSite, dashboardOnly } from "./site.mjs";
 
-const PUBLIC = [/^\/(admin|door|pass|space|js|vendor)(\/|$)/, /^\/api\/(admin|access|v1\/[a-z]+)$/];
-const isPublic = where => !where.endsWith(".md") && PUBLIC.some(match => match.test(where));
-const site = await createSite({ home: "/admin", allow: isPublic });
+const site = await createSite({ home: "/admin", allow: dashboardOnly });
 site.requestTimeout = 30e3;
 site.headersTimeout = 10e3;
 

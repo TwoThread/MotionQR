@@ -23,6 +23,11 @@ async function loadFunctions(allow, dir = "api") {
 
 const inside = file => file.startsWith(root + path.sep) && !file.slice(root.length).split(path.sep).some(part => part.startsWith(".") || part === "api");
 
+// What the dashboard, the door display and the pass need, and nothing else: no
+// demo pages, tests or scripts. test/server.test.mjs follows their imports.
+const NEEDED = [/^\/(admin|door|pass)(\/|$)/, /^\/space\/(art|camera|field|format|pose|reader|sphere|travel)\.js$/, /^\/js\/common\.js$/, /^\/vendor\/qrcode\.mjs$/, /^\/api\/(admin|access|health|v1\/[a-z]+)$/];
+export const dashboardOnly = where => !where.endsWith(".md") && NEEDED.some(match => match.test(where));
+
 /** `allow(path)` says which addresses exist. `/` can be sent on to `home`. */
 export async function createSite({ allow = () => true, home } = {}) {
   const functions = await loadFunctions(allow);
@@ -33,6 +38,8 @@ export async function createSite({ allow = () => true, home } = {}) {
     } catch {
       where = "";
     }
+    // "/admin/..%2fscripts" is not below /admin. Judge only plain addresses.
+    if (path.posix.normalize(where) !== where || /[\\\0]/.test(where)) where = "";
     const missing = () => { res.statusCode = 404; res.end("not found"); };
     for (const { match, headers } of rules) if (match.test(where)) for (const { key, value } of headers) res.setHeader(key, value);
     if (where === "/" && home) {
@@ -40,8 +47,8 @@ export async function createSite({ allow = () => true, home } = {}) {
       res.setHeader("Location", home);
       return res.end();
     }
-    if (functions.has(where)) return functions.get(where)(req, res);
-    if (!allow(where) || where.includes("\0")) return missing();
+    if (functions.has(where)) return Promise.resolve(functions.get(where)(req, res)).catch(error => { console.error(error); res.destroy(); });
+    if (!allow(where)) return missing();
     // like cleanUrls on Vercel: /scan is scan.html, /space is space/index.html
     let file = path.join(root, where);
     if (!path.extname(file)) file = fs.existsSync(`${file}.html`) ? `${file}.html` : path.join(file, "index.html");
@@ -49,6 +56,6 @@ export async function createSite({ allow = () => true, home } = {}) {
     res.setHeader("Content-Type", types[path.extname(file)] || "application/octet-stream");
     res.setHeader("X-Content-Type-Options", "nosniff");
     if (req.method !== "GET" && req.method !== "HEAD") { res.statusCode = 405; return res.end(); }
-    fs.createReadStream(file).pipe(res);
+    fs.createReadStream(file).on("error", error => { console.error(error); res.destroy(); }).pipe(res);
   });
 }
