@@ -1,15 +1,37 @@
 @import "/admin/base.css";
-body { height: 100dvh; overflow: hidden; }
-#screen { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; justify-items: center; align-items: center; gap: 2vmin; height: 100%; padding: 4vmin; text-align: center; background: var(--back, #fff); color: var(--text, #151515); transition: background .3s; }
-#screen:fullscreen { cursor: none; }
-h1 { font-size: clamp(24px, 6vmin, 72px); overflow-wrap: anywhere; } #subtitle { font-size: clamp(17px, 3.4vmin, 40px); overflow-wrap: anywhere; }
-#code { position: relative; display: grid; place-items: center; width: 100%; height: 100%; min-height: 0; }
-/* The answer to a scan takes the title's place, so the code never moves or hides. */
-header { display: grid; justify-items: center; align-items: center; width: 100%; min-height: clamp(44px, 9vmin, 108px); } header > * { grid-area: 1 / 1; }
-#greeting { display: flex; align-items: center; gap: .35em; max-width: 100%; padding: .25em .8em .25em .5em; border-radius: 99px; background: #1b6b3a; color: #fff; font-size: clamp(24px, 5.4vmin, 66px); font-weight: 500; line-height: 1.2; }
-#greeting.no { background: #a8242f; } #greeting svg { flex: none; width: 1.1em; height: 1.1em; } #greeting span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#greeting:empty { display: none; } .greeted h1 { visibility: hidden; }
-.quiet :is(canvas, h1, #subtitle) { visibility: hidden; }
-canvas { max-width: 100%; max-height: 100%; aspect-ratio: 1; }
-#result { position: absolute; display: grid; place-content: center; justify-items: center; gap: 14px; width: min(84vmin, 92%); aspect-ratio: 1; max-height: 100%; padding: 24px; background: var(--back, #fff); font-size: clamp(22px, 5vmin, 60px); font-weight: 500; line-height: 1.15; }
-#result svg { width: 18vmin; height: 18vmin; }
+body { height: 100dvh; overflow: hidden; background: var(--night); }
+#screen { position: relative; height: 100%; display: grid; gap: 3vmin; padding: max(4vmin, env(safe-area-inset-top)) max(4vmin, env(safe-area-inset-right)) max(4vmin, env(safe-area-inset-bottom)) max(4vmin, env(safe-area-inset-left)); background: var(--back, var(--night)); color: var(--text, #fff); transition: background .6s, color .6s; }
+#screen:fullscreen, :fullscreen #screen { cursor: none; }
+canvas { display: block; }
+#code { display: grid; place-items: center; min-width: 0; min-height: 0; container-type: size; }
+#art { width: min(100cqw, 100cqh); height: auto; aspect-ratio: 1; }
+#words { display: grid; min-width: 0; }
+#place { display: flex; align-items: center; justify-content: space-between; gap: 1em; font-size: clamp(16px, 2.6vmin, 34px); }
+#name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; opacity: .72; }
+#clock { font-size: 1.9em; line-height: 1; letter-spacing: -.02em; }
+
+/* The words and the answer to a scan share one place, so the code never moves
+   or hides. The dots of the sign turn into a check or a cross. */
+#talk { display: grid; min-width: 0; border-radius: 5vmin; transition: background .35s, color .35s, padding .45s cubic-bezier(.2, .9, .25, 1); }
+#sign { width: var(--sign); } #lines { min-width: 0; display: grid; align-content: center; } #lines > * { overflow-wrap: anywhere; }
+#subtitle { opacity: .78; } #greeting { font-weight: 600; letter-spacing: -.02em; line-height: 1.08; } #greeting:empty { display: none; }
+.greeted #talk { background: #14693a; color: #fff; } .refused #talk { background: #b0222f; }
+.greeted :is(h1, #subtitle) { display: none; }
+.greeted #greeting { animation: arrive .5s cubic-bezier(.2, .9, .25, 1); } @keyframes arrive { from { opacity: 0; translate: 0 .4em; } }
+
+/* no code to show: closed, not connected, waiting */
+#result { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 4vmin; padding: 8vmin; background: var(--back, var(--night)); text-align: center; opacity: 0; visibility: hidden; transition: opacity .5s, visibility .5s, background .6s; }
+.quiet #result { opacity: 1; visibility: visible; } #state { width: min(44vmin, 420px); } #message { max-width: 24ch; font-size: clamp(22px, 5vmin, 60px); font-weight: 600; line-height: 1.15; letter-spacing: -.02em; text-wrap: balance; }
+
+/* upright: words above, the code below them as large as the width allows */
+@media (max-aspect-ratio: 1.15) {
+  #screen { grid-template-rows: auto minmax(0, 1fr); --sign: clamp(56px, 13vmin, 150px); }
+  #words { gap: 3vmin; } #talk { grid-template-columns: var(--sign) minmax(0, 1fr); gap: 3vmin; align-items: center; min-height: clamp(84px, 19vmin, 230px); padding: 0; } .greeted #talk { padding: 0 4vmin; }
+  h1, #greeting { font-size: clamp(26px, 7vmin, 84px); } #subtitle { margin-top: .3em; font-size: clamp(17px, 3.6vmin, 42px); }
+}
+/* on its side: words beside the code, which gets the whole height */
+@media (min-aspect-ratio: 1.15) {
+  #screen { grid-template-columns: minmax(0, 1fr) min(100dvh - 8vmin, 58vw); gap: 4vmin; --sign: clamp(64px, 17vmin, 210px); }
+  #words { grid-template-rows: auto minmax(0, 1fr); gap: 3vmin; } #talk { align-content: center; gap: 4vmin; } .greeted #talk { padding: 0 5vmin; }
+  h1, #greeting { font-size: clamp(28px, min(9vmin, 5.6vw), 120px); } #subtitle { margin-top: .5em; font-size: clamp(17px, 3.6vmin, 46px); }
+}
