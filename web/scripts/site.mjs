@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2" };
+const types = { ".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".woff2": "font/woff2", ".png": "image/png" };
 const rules = JSON.parse(fs.readFileSync(path.join(root, "vercel.json"), "utf8")).headers.map(({ source, headers }) => ({ match: new RegExp(`^${source}$`), headers }));
 
 // api/token.js answers /api/token. Names starting with _ are not public.
