@@ -29,10 +29,14 @@ const ICONS = {
   lock: "M6.5 11h11a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-6A1.5 1.5 0 0 1 6.5 11zM8 11V8a4 4 0 0 1 8 0v3", unlock: "M6.5 11h11a1.5 1.5 0 0 1 1.5 1.5v6a1.5 1.5 0 0 1-1.5 1.5h-11A1.5 1.5 0 0 1 5 18.5v-6A1.5 1.5 0 0 1 6.5 11zM8 11V8a4 4 0 0 1 7.7-1.5",
   shield: "M12 3l7.5 3v5.5c0 4.5-3 8-7.5 9.5-4.5-1.5-7.5-5-7.5-9.5V6zM9 12l2.2 2.2L15.2 10", warn: "M12 4 2.8 20h18.4zM12 10v4.5M12 17.2h.01", copy: "M9 9h10v11H9zM15 9V4H5v11h4", download: "M12 4v11M7.5 11l4.5 4.5 4.5-4.5M4.5 20h15", upload: "M12 15.5V4.5M7.5 9 12 4.5 16.5 9M4.5 20h15",
   clock: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2", trash: "M5 7h14M10 7V4.5h4V7M7 7l.8 13h8.4L17 7M10.5 11v5M13.5 11v5", link: "M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1", phone: "M8 3h8a1.5 1.5 0 0 1 1.5 1.5v15A1.5 1.5 0 0 1 16 21H8a1.5 1.5 0 0 1-1.5-1.5v-15A1.5 1.5 0 0 1 8 3zM11 18h2",
+  bolt: "M13 3 5 13.5h6L10 21l8-10.5h-6z", menu: "M5 8h14M5 12h14M5 16h14",
   scan: "M4 8.5V5.5A1.5 1.5 0 0 1 5.5 4h3M15.5 4h3A1.5 1.5 0 0 1 20 5.5v3M20 15.5v3a1.5 1.5 0 0 1-1.5 1.5h-3M8.5 20h-3A1.5 1.5 0 0 1 4 18.5v-3M8 12h8",
 };
 export const icon = (name, size = 20) =>
   svg("svg", { viewBox: "0 0 24 24", width: size, height: size, fill: "none", stroke: "currentColor", "stroke-width": name === "grid" ? 4 : 1.6, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true", class: `i-${name}` }, svg("path", { d: ICONS[name] }));
+
+/** The lines of an icon, to walk along. */
+export const pathOf = name => svg("path", { d: ICONS[name] });
 
 export const logo = () => svg("svg", { viewBox: "0 0 40 40", width: 34, height: 34, fill: "currentColor", "aria-hidden": "true" },
   Array.from({ length: 24 }, (_, i) => {
