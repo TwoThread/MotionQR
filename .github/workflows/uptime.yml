@@ -1,0 +1,23 @@
+# Looks at the live dashboard from outside the server, which cannot report its
+# own absence. A failed run makes GitHub send an email. The address is in the
+# repository's variable HEALTH_URL (https://<domain>/api/health); without it
+# nothing runs.
+name: Uptime
+on:
+  schedule: [{ cron: "7,37 * * * *" }]
+  workflow_dispatch:
+permissions: {}
+jobs:
+  look:
+    if: vars.HEALTH_URL != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Ask three times before calling it down
+        env: { HEALTH_URL: "${{ vars.HEALTH_URL }}" }
+        run: |
+          for try in 1 2 3; do
+            if curl -sS -m 20 --fail-with-body "$HEALTH_URL"; then exit 0; fi
+            echo; sleep 30
+          done
+          exit 1

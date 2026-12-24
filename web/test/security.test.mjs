@@ -136,6 +136,12 @@ test("a key can be held to some addresses", async () => {
   assert.ok(withinNetworks("2001:db8::7", ["2001:db8::/32"]) && withinNetworks("::ffff:10.0.0.1", ["10.0.0.1"]) && !withinNetworks("local", ["10.0.0.1"]));
 });
 
+test("health says which part fails, and nothing else", async () => {
+  const { default: health } = await import("../api/health.js");
+  const ask = async () => { const res = { setHeader() {}, end(text) { this.body = JSON.parse(text); } }; await health({}, res); return [res.statusCode, res.body]; };
+  assert.deepEqual(await ask(), process.env.REDIS_SOCKET ? [503, { ok: false, failing: ["backup"] }] : [200, { ok: true, failing: [] }]);
+});
+
 test("the API reads a name whose letters arrive in pieces", async () => {
   const boss = await owner();
   const { key } = await boss.ok("keys.create", { name: "CRM", scopes: ["people.write"], days: 30 });

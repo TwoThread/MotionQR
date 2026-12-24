@@ -105,6 +105,28 @@ export async function recordEntry({ person, screen, ok, reason, settings: { zone
   return entry;
 }
 
+// ---- is the server itself well? ----
+
+const BACKUP_LATE_MS = 36 * 3600e3, FULL = 0.8;
+
+/**
+ * What needs someone's attention: "storage" (nearly full, and a full store
+ * stops the doors), "backup" (none for a day and a half) and "backup_copy"
+ * (the same, for the copy kept elsewhere). deploy/backup.sh writes the times.
+ * A hosted Redis looks after both itself.
+ */
+export async function health() {
+  const [here, away] = await run(["GET", "backup:here"], ["GET", "backup:away"]);
+  if (!process.env.REDIS_SOCKET) return [];
+  const late = at => Date.now() - Number(at) > BACKUP_LATE_MS;
+  const memory = await one("INFO", "memory"), read = name => Number(new RegExp(`^${name}:(\\d+)`, "m").exec(memory)?.[1] ?? 0);
+  return [
+    read("maxmemory") && read("used_memory") > FULL * read("maxmemory") && "storage",
+    late(here) && "backup",
+    away && late(away) && "backup_copy",
+  ].filter(Boolean);
+}
+
 const PAGE = 30, CHUNK = 250, MOST_SCANNED = 5000;
 
 /** Newest first. `before` is the cursor of the previous page. */

@@ -10,6 +10,9 @@ const sum = (days, key) => days.reduce((total, day) => total + day[key], 0);
 const share = (part, whole) => (whole ? Math.round(100 * part / whole) : 0);
 
 const ALERTS = {
+  storage: () => ["The store is almost full", "Doors stop when it is. Shorten the entry log, or give it more memory", "#settings"],
+  backup: () => ["The nightly backup did not run", "The last one is more than a day and a half old", "#overview"],
+  backup_copy: () => ["The backup did not leave the server", "The copy kept elsewhere is more than a day and a half old", "#overview"],
   offline: ({ name }) => [`${name} is offline`, "It has not asked for a code in the last minute", "#screens"],
   unpaired: ({ name }) => [`${name} is not connected`, "Open a connection link on its display", "#screens"],
   closed: ({ name }) => [`Nobody can enter ${name}`, "No access rule covers it", "#rules"],

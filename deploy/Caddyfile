@@ -25,6 +25,7 @@
 		max_size 5MB
 	}
 	header -Server
+	header ?Strict-Transport-Security "max-age=63072000"
 	# Without "private", Cloudflare tells browsers to keep scripts for four
 	# hours, and an update would mix old and new files.
 	@files not path /api/*

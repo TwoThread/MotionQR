@@ -16,7 +16,7 @@ const PREFIX = "mqa:";
 /** Run commands in order as one transaction and return their results. */
 export async function run(...commands) {
   const prefixed = commands.map(([name, ...args]) => {
-    const count = name === "DEL" || name === "MGET" ? args.length : 1;
+    const count = name === "DEL" || name === "MGET" ? args.length : name === "INFO" ? 0 : 1;
     return [name, ...args.map((arg, i) => (i < count ? PREFIX + arg : String(arg)))];
   });
   if (!hasRedis()) return prefixed.map(memory);

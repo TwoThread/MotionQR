@@ -1,6 +1,7 @@
 # The dashboard next to other software on a server: its own containers, folders
 # and names. The app and the database have no network at all; they talk over
-# sockets in ${DATA}/run. Only Caddy listens, on ports 80 and 443.
+# sockets. Only Caddy listens, on ports 80 and 443. It faces the internet, so it
+# gets the app's socket (${DATA}/run) and not the database's (${DATA}/store).
 name: motionqr
 
 x-common: &common
@@ -8,6 +9,7 @@ x-common: &common
   read_only: true
   cap_drop: [ALL]
   security_opt: ["no-new-privileges:true"]
+  pids_limit: 200
   logging: { driver: json-file, options: { max-size: 10m, max-file: "3" } }
 
 services:
@@ -18,13 +20,13 @@ services:
     network_mode: none
     # The only copy of people, rules and logs: never evict, write every second.
     command: >
-      redis-server --port 0 --unixsocket /run/motionqr/redis.sock --unixsocketperm 770
+      redis-server --port 0 --unixsocket /run/store/redis.sock --unixsocketperm 770
       --dir /data --appendonly yes --appendfsync everysec --save 900 1
       --maxmemory 400mb --maxmemory-policy noeviction
-    volumes: ["${DATA}/redis:/data", "${DATA}/run:/run/motionqr"]
+    volumes: ["${DATA}/redis:/data", "${DATA}/store:/run/store"]
     mem_limit: 700m
     healthcheck:
-      test: ["CMD", "redis-cli", "-s", "/run/motionqr/redis.sock", "ping"]
+      test: ["CMD", "redis-cli", "-s", "/run/store/redis.sock", "ping"]
       interval: 30s
       start_period: 20s
       start_interval: 1s
@@ -41,9 +43,9 @@ services:
     environment:
       NODE_ENV: production
       BEHIND_PROXY: "1"
-      REDIS_SOCKET: /run/motionqr/redis.sock
+      REDIS_SOCKET: /run/store/redis.sock
       LISTEN_SOCKET: /run/motionqr/app.sock
-    volumes: ["../web:/app/web:ro", "${DATA}/run:/run/motionqr"]
+    volumes: ["../web:/app/web:ro", "${DATA}/run:/run/motionqr", "${DATA}/store:/run/store"]
     mem_limit: 512m
     depends_on: { redis: { condition: service_healthy } }
 

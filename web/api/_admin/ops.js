@@ -3,7 +3,7 @@
 import { lowContrast } from "../../space/art.js";
 import { INVITE_S, RESET_S, dropLink, makeLink, needSudo, publicAdmin } from "./auth.js";
 import { newId, newToken, sha256 } from "./crypto.js";
-import { all, audit, dailyCounts, exclusive, fresh, get, lastSeen, mapOf, need, put, putAll, readLog, remove, saveSettings, settings } from "./data.js";
+import { all, audit, dailyCounts, exclusive, fresh, get, health, lastSeen, mapOf, need, put, putAll, readLog, remove, saveSettings, settings } from "./data.js";
 import { Refusal, conflict, forbidden, invalid } from "./errors.js";
 import { SCOPES } from "./keys.js";
 import { coversPerson, coversScreen, decide } from "./policy.js";
@@ -106,14 +106,15 @@ async function keepAnOwner(leaving) {
 const publicKey = ({ hash, ...key }) => key;
 
 const READS = {
-  "overview": ["overview", async () => {
-    const [config, screens, people, rules] = await Promise.all([settings(), listScreens(), all("people"), all("rules")]);
+  "overview": ["overview", async ({ admin }) => {
+    const [config, screens, people, rules, failing] = await Promise.all([settings(), listScreens(), all("people"), all("rules"), can(admin.role, "audit.read") ? health() : []]);
     const today = local(Date.now(), config.zone).day;
     const [days, recent] = await Promise.all([dailyCounts(today, 60), readLog("entries", { count: 12 })]);
     const active = screens.filter(({ status }) => status === "active");
     const soon = addDays(today, 7);
     const enabled = rules.filter(rule => rule.enabled);
     const alerts = [
+      ...failing.map(kind => ({ kind })),
       ...active.filter(({ paired, online }) => paired && !online).map(({ id, name }) => ({ kind: "offline", id, name })),
       ...active.filter(({ paired }) => !paired).map(({ id, name }) => ({ kind: "unpaired", id, name })),
       ...active.filter(screen => !enabled.some(rule => coversScreen(rule, screen))).map(({ id, name }) => ({ kind: "closed", id, name })),
