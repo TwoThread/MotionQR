@@ -19,7 +19,7 @@ function invite(ctx) {
 
 function edit(admin, ctx) {
   const reset = () => {
-    const ask = dialog("Reset link", form([h("p", {}, `${admin.name} chooses a new password, and is signed out everywhere.`), toggle("clearMfa", "Also turn off their two-step verification", false, "Only if they lost their phone and recovery codes, and you are sure it is them.")], "Create link", async values => {
+    const ask = dialog("Reset link", form([h("p", {}, `${admin.name} chooses a new password. They are signed out everywhere and their passkeys are removed.`), toggle("clearMfa", "Also turn off their two-step verification", false, "Only if they lost their phone and recovery codes, and you are sure it is them.")], "Create link", async values => {
       const { token, seconds } = await api("team.reset", { id: admin.id, clearMfa: values.clearMfa === "on" });
       ask.close();
       linkDialog("Reset link", `Send this link to ${admin.name}.`, adminLink(token), seconds);

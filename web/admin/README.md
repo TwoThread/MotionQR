@@ -51,9 +51,9 @@ its person.
   `BACKUP_PASSWORD` from that file somewhere else: nothing opens the copies
   without it. Use a key that can only write, and let the bucket delete old files.
 - **Restore**: `deploy/restore.sh <file.rdb>`. It keeps the data it replaces.
-- **Alerts**: put an address in `/var/lib/motionqr/alerts.env`, such as an
-  [ntfy](https://ntfy.sh) topic with a long random name. `deploy/monitor.sh`
-  then tells it within ten minutes when the site or the database is down, the
+- **Alerts**: `deploy/alerts.sh` makes a secret [ntfy](https://ntfy.sh) address
+  to follow on a phone, or put another one in `/var/lib/motionqr/alerts.env`.
+  `deploy/monitor.sh` then tells it within ten minutes when the site or the database is down, the
   store or the disk is filling, or a backup is late, and within five about a
   sign-in from a new browser, a flood of failed ones, a new API key, a changed
   role, a lockdown and the like. Messages hold no names and no addresses.

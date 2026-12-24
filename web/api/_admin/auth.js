@@ -269,7 +269,7 @@ export const openOps = {
     await exclusive(async () => {
       if (!(await takeLink("reset", input)) || !(await resetTarget(reset))) throw badLink();
       const admin = signOutEverywhere(await need("admins", known.id));
-      await put("admins", { ...admin, password: hash, mustChange: false, ...(reset.clearMfa && { totp: null, recovery: [], passkeys: [] }) });
+      await put("admins", { ...admin, password: hash, mustChange: false, passkeys: [], ...(reset.clearMfa && { totp: null, recovery: [] }) });
       await audit(admin, "password.reset", "", "", ip);
     });
     // Sign in afterwards as usual, so two-step verification still applies.

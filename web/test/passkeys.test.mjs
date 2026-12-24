@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import { test } from "node:test";
-import { Browser, PASSWORD, one, owner } from "./dashboard.mjs";
+import { Browser, PASSWORD, one, owner, totpCode } from "./dashboard.mjs";
 
 const hash = data => crypto.createHash("sha256").update(data).digest();
 
@@ -70,6 +70,21 @@ test("a copied passkey is noticed by its counter", async () => {
   device.count = 7;
   assert.equal((await enter(new Browser(), device)).error.code, "bad_passkey");
   assert.ok((await one("LRANGE", "outbox", 0, -1)).some(line => line.includes("copied")));
+});
+
+test("a password reset also removes a passkey that someone else may have added", async () => {
+  const boss = await owner({ mfa: true }), device = new Device();
+  const { token } = await boss.ok("team.invite", { email: "o@example.com", name: "O", role: "owner" });
+  const second = new Browser();
+  await second.ok("auth.accept", { token, name: "O", password: PASSWORD });
+  const { secret } = await second.ok("me.mfaBegin");
+  await second.ok("me.mfaEnable", { code: totpCode(secret, Math.floor(Date.now() / 30000)) });
+  await add(second, device);
+  assert.equal((await enter(new Browser(), device)).error, undefined);
+  const { id } = (await boss.ok("team.list")).admins.find(({ email }) => email === "o@example.com");
+  const reset = await boss.ok("team.reset", { id, clearMfa: false });
+  await new Browser().ok("auth.accept", { token: reset.token, password: "another-long-secret" });
+  assert.equal((await enter(new Browser(), device)).error.code, "bad_passkey");
 });
 
 test("passkeys are added by their owner only, on top of two-step verification, and go with it", async () => {
