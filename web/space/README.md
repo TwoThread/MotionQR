@@ -4,7 +4,15 @@ Space is a faster version of [Orbit](../ORBIT.md)'s Drift and Cloud codes. It
 keeps the look, a folded surface of moving particles, and changes what the
 motion carries and how it is read. Open `/space` to design, export and scan;
 `/space#scan` opens the scanner, `/space#night` opens Night and
-`/space#sphere` opens Sphere.
+`/space#sphere` opens Sphere. `/space#seed` opens Seed.
+
+## Seed
+
+Cloud's outline and movement, with 1,900 larger dots set like the seeds of a
+sunflower, each a golden angle after the last. Nothing folds over anything, so
+light runs through the spirals and every dot counts for the reader. With a
+simulated camera it reads as fast as Cloud. It has not been tried on a real
+phone yet.
 
 ## Sphere
 

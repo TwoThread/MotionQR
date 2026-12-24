@@ -4,16 +4,20 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
+  <meta name="theme-color" content="#0f0c1d">
+  <meta name="apple-mobile-web-app-title" content="Entry pass">
   <title>Entry pass · Motion QR</title>
+  <link rel="icon" href="/admin/icons/icon-192.png">
+  <link rel="apple-touch-icon" href="/admin/icons/icon-180.png">
   <link rel="stylesheet" href="/pass/pass.css">
   <script type="module" src="/pass/pass.js"></script>
 </head>
 <body>
   <main>
     <header><span id="org">Entry pass</span><strong id="name"></strong></header>
-    <div id="view"><video id="video" muted playsinline></video><div id="cover"></div></div>
-    <p id="notice" role="status"></p>
-    <button id="scan" class="button lavender" type="button" hidden>Scan to enter</button>
+    <div id="view"><video id="video" muted playsinline></video><div id="sign"></div></div>
+    <div id="say" role="status"><h1 id="title"></h1><p id="notice"></p></div>
+    <button id="scan" class="button light" type="button" hidden>Scan to enter</button>
   </main>
 </body>
 </html>

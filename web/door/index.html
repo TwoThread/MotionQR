@@ -5,14 +5,18 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex">
   <title>Door screen · Motion QR</title>
+  <link rel="icon" href="/admin/icons/icon-192.png">
   <link rel="stylesheet" href="/door/door.css">
   <script type="module" src="/door/door.js"></script>
 </head>
 <body>
-  <main id="screen">
-    <header><h1 id="title"></h1><p id="greeting" role="status"></p></header>
-    <div id="code"><canvas id="art" width="800" height="800" role="img" aria-label="Moving entry code"></canvas><div id="result" role="status" hidden></div></div>
-    <p id="subtitle"></p>
+  <main id="screen" class="quiet">
+    <section id="words">
+      <p id="place"><span id="name"></span><time id="clock" class="digits"></time></p>
+      <div id="talk"><div id="sign"></div><div id="lines"><h1 id="title"></h1><p id="subtitle"></p><p id="greeting" role="status"></p></div></div>
+    </section>
+    <div id="code"><canvas id="art" width="800" height="800" role="img" aria-label="Moving entry code"></canvas></div>
+    <div id="result" role="status"><div id="state"></div><p id="message"></p></div>
   </main>
 </body>
 </html>

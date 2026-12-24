@@ -1,18 +1,27 @@
 // Setting up, signing in, two-step verification and confirming the password.
 import qrcode from "/vendor/qrcode.mjs";
 import { api } from "./api.js";
-import { cloud } from "./cloud.js";
 import { h, logo, svg } from "./dom.js";
+import { mark } from "./dots.js";
 import { hasPasskeys, usePasskey } from "./passkeys.js";
 import { send } from "./request.js";
 import { busy, button, dialog, field, form, input, saveCsv, secretBox, showError, toast } from "./ui.js";
 
-const LAVENDER = { shape: "Cloud", motion: "Bloom", speed: 0.8, colors: { start: "#7c5fe0", end: "#b14fb0", background: "#d0c8ee" } };
-export const heroCloud = size => cloud(LAVENDER, { size, rest: 1300 }).node;
+const STORY = ["seed", "phone", "scan", "door", "check"], STORY_MS = 3400;
+/** The same dots, over and over: a code, a phone, a scan, a door, a yes. */
+function story() {
+  const art = mark("seed", { size: 640, count: 760, colors: "sky" });
+  let at = 0;
+  const next = setInterval(() => {
+    if (!art.node.isConnected) return clearInterval(next);
+    if (!document.hidden && art.node.checkVisibility()) art.to(STORY[++at % STORY.length]);
+  }, STORY_MS);
+  return art.node;
+}
 
 const layout = (title, text, content) => h("main", { class: "auth" },
   h("section", { class: "auth-card" }, h("div", { class: "auth-logo" }, logo(), "Motion QR"), h("h1", {}, title), text && h("p", {}, text), content),
-  h("aside", { class: "auth-art", "aria-hidden": "true" }, heroCloud(560)));
+  h("aside", { class: "auth-art", "aria-hidden": "true" }, story()));
 
 const secret = (name, label, props, hint) => field(name, label, input({ type: "password", autocomplete: "new-password", maxlength: 128, ...props }), hint);
 const PASSWORD_HINT = "At least 12 characters. A few unrelated words work well.";

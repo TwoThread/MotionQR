@@ -1,7 +1,7 @@
 // The display by a door. It shows a code from the server and learns when it was
 // used. The same dots then carry the next code, while the answer to the scan
 // stands above them, so the next person can scan right away.
-import { icon } from "/admin/js/dom.js";
+import { mark } from "/admin/js/dots.js";
 import { send } from "/admin/js/request.js";
 import { draw } from "/space/art.js";
 import { patterns } from "/space/format.js";
@@ -13,6 +13,15 @@ const g = $("art").getContext("2d");
 const wait = ms => new Promise(done => setTimeout(done, ms));
 let shown = null; // { stream, art }
 let greeting = null;
+
+// The sign beside the words, and the large one for when there is no code.
+const sign = mark("seed", { size: 200, count: 130 }), state = mark("ring", { size: 400, count: 260, colors: "sky" });
+let tones; // the colours of the sign: those of the code
+$("sign").append(sign.node);
+$("state").append(state.node);
+const clock = new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit" });
+const tellTime = () => { $("clock").textContent = clock.format(); setTimeout(tellTime, 60000 - Date.now() % 60000 + 50); };
+tellTime();
 
 // A slow device gets a smaller picture, once, rather than a jerky one.
 const SIZES = [640, 480], SLOW_MS = 12, SAMPLE = 30;
@@ -41,27 +50,39 @@ function show(code, art) {
   shown = { stream: shown?.stream ?? new Stream(patterns(code)), art };
 }
 
-function greet(text, kind = "", mark) {
+function greet(text, ok) {
   clearTimeout(greeting);
   $("screen").classList.toggle("greeted", Boolean(text));
-  $("greeting").className = kind;
-  $("greeting").replaceChildren(...(text ? [icon(mark, 40), Object.assign(document.createElement("span"), { textContent: text })] : []));
+  $("screen").classList.toggle("refused", Boolean(text) && !ok);
+  $("greeting").textContent = text ?? "";
+  sign.to(text ? (ok ? "check" : "close") : "seed", { colors: text ? ["#ffffff"] : tones });
   if (text) greeting = setTimeout(greet, GREET_MS);
 }
 
-function say(text, mark) {
-  $("result").hidden = !text;
+/** A message instead of the code. Without one, the code is shown. */
+let said = null;
+function say(text, name = "ring") {
   $("screen").classList.toggle("quiet", Boolean(text));
-  $("result").replaceChildren(...(text ? [mark && icon(mark, 80), text].filter(Boolean) : []));
+  if (!text || text === said) return void (said = text);
+  said = text;
+  $("message").textContent = text;
+  state.to(name);
 }
 
 const dark = hex => { const n = parseInt(hex.slice(1), 16); return 77 * (n >> 16) + 150 * ((n >> 8) & 255) + 29 * (n & 255) < 128 * 256; };
-function dress({ design, name }) {
+function dress({ design, name, org }) {
   $("screen").style.setProperty("--back", design.colors.background);
   $("screen").style.setProperty("--text", dark(design.colors.background) ? "#fff" : "#151515");
+  $("name").textContent = `${org}, ${name}`;
   $("title").textContent = design.title;
   $("subtitle").textContent = design.subtitle;
   document.title = name;
+  const next = [design.colors.start, design.colors.end], ground = dark(design.colors.background);
+  if (String(next) !== String(tones)) {
+    tones = next;
+    if (!$("greeting").textContent) sign.to("seed", { colors: tones });
+    state.to(null, { colors: ground ? "sky" : tones });
+  }
   return { shape: design.shape, motion: design.motion, speed: design.speed, colors: { [design.shape]: design.colors } };
 }
 
@@ -70,7 +91,7 @@ async function watch({ code, version }, until) {
   while (performance.now() < until) {
     const asked = performance.now();
     const { state, ok, name } = await send("/api/access", "door.status", { code, version, wait: Math.min(WAIT_MS, until - asked) });
-    if (state === "used") return greet(ok ? `Welcome${name ? `, ${name}` : ""}` : "Not allowed", ok ? "" : "no", ok ? "check" : "close");
+    if (state === "used") return greet(ok ? `Welcome${name ? `, ${name}` : ""}` : "Not allowed", ok);
     if (state === "changed") return;
     await wait(Math.min(until, asked + POLL_MS) - performance.now()); // if the server answered at once
   }
@@ -104,7 +125,7 @@ async function run() {
       if (!error.code) console.error(error);
       shown = null; // never leave a dead code on the screen
       if (error.code === "not_paired") return say("This display is not connected. Create a link for it in the dashboard, under Screens.", "link");
-      say("Reconnecting…", "clock");
+      say("Reconnecting…");
       await wait(RETRY_MS);
     }
   }

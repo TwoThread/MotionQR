@@ -18,7 +18,7 @@ export async function seed() {
   const now = Date.now();
   await put("admins", await newAdmin({ mail: email, name: "Noa Barak", role: "owner", secret: password }));
   await put("admins", { ...(await newAdmin({ mail: "desk@example.com", name: "Ido Segev", role: "operator", secret: password })), lastLoginAt: now - 4e6 });
-  await saveSettings({ ...(await settings()), org: "Motion Studio", requireMfa: false });
+  await saveSettings({ ...(await settings()), org: "Motion Studio", requireMfa: false, ...(process.env.DEMO_ZONE && { zone: process.env.DEMO_ZONE }) });
 
   const groups = ["Members", "Staff", "Trainers", "Cleaning"].map(name => ({ id: id(name), name, createdAt: now }));
   for (const group of groups) await put("groups", group);
@@ -26,6 +26,7 @@ export async function seed() {
     { name: "Blue cloud", shape: "Cloud", motion: "Orbit", colors: { start: "#33a5ef", end: "#3381da", background: "#ffffff" }, title: "Welcome", subtitle: "Open your pass and scan" },
     { name: "Brand violet", shape: "Cloud", motion: "Wave", colors: { start: "#6d4fd8", end: "#a2389b", background: "#ffffff" }, title: "Good to see you", subtitle: "Scan to enter" },
     { name: "Night", shape: "Night", motion: "Bloom", colors: { start: "#8f86ff", end: "#5fd0dc", background: "#000000" }, title: "", subtitle: "Scan to enter" },
+    { name: "Seed", shape: "Seed", motion: "Orbit", colors: { start: "#492fea", end: "#e0355f", background: "#ffffff" }, title: "Welcome", subtitle: "Open your pass and scan" },
     { name: "Neon sphere", shape: "Sphere", motion: "Orbit", colors: { start: "#492fea", end: "#ffde60", background: "#000000" }, title: "Welcome", subtitle: "Scan to enter" },
   ].map(design => ({ id: id(design.name), speed: 1, createdAt: now, ...design }));
   for (const design of designs) await put("designs", design);
@@ -59,7 +60,7 @@ export async function seed() {
   const clock = Date.now;
   for (let back = 59; back >= 0; back--) {
     const day = addDays(today, -back);
-    const count = Math.round((14 + 8 * random()) * (new Date(`${day}T00:00:00Z`).getUTCDay() === 6 ? 0.25 : 1));
+    const count = Math.round((back < 14 ? 90 + 50 * random() : 60 + 30 * random()) * (new Date(`${day}T00:00:00Z`).getUTCDay() === 6 ? 0.25 : 1));
     const times = Array.from({ length: count }, () => moment(day, 60 * pick([6, 7, 7, 8, 9, 12, 16, 17, 18, 18, 19, 20, 21]) + Math.floor(60 * random()), config.zone)).filter(at => at < now).sort();
     for (const at of times) {
       const person = pick(people), screen = pick(random() < 0.75 ? [screens[0], screens[1], screens[4]] : screens);

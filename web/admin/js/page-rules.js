@@ -1,6 +1,7 @@
 import { api } from "./api.js";
 import { h, icon } from "./dom.js";
 import { rise } from "./motion.js";
+import { weekMap } from "./week.js";
 import { REASONS, busy, button, confirmDialog, count, dialog, empty, field, form, input, pageHead, picker, segmented, select, tag, toast, toggle, zone } from "./ui.js";
 
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -19,12 +20,16 @@ function editRule(rule, data, ctx) {
   const pickDays = picker("days", "Days", DAYS.map((name, i) => [i, name]), rule?.days ?? [0, 1, 2, 3, 4, 5, 6]);
   const some = (state, ...nodes) => { const holder = h("div", {}, nodes); holder.hidden = state.all; return holder; };
   const whoSome = some(who, pickGroups.node, pickPeople.node), whereSome = some(where, pickSites.node, pickScreens.node);
-  const clock = value => input({ value, maxlength: 5, inputmode: "numeric", placeholder: "08:00", class: "clock" });
+  const week = weekMap("The hours this rule opens"), draw = () => week.show({ days: pickDays.value(), from: from.value, to: to.value });
+  const clock = value => input({ value, maxlength: 5, inputmode: "numeric", placeholder: "08:00", class: "clock", oninput: () => draw() });
+  const from = clock(rule?.from ?? "00:00"), to = clock(rule?.to ?? "24:00");
+  pickDays.node.addEventListener("click", draw);
+  draw();
   const box = dialog(rule ? rule.name : "New access rule", form([
     field("name", "Name", input({ value: rule?.name ?? "", maxlength: 80, autofocus: !rule, placeholder: "Members, opening hours" })),
     h("fieldset", {}, h("legend", {}, "Who"), segmented("Who", [[false, "Chosen people"], [true, "Everyone"]], who.all, value => { who.all = value; whoSome.hidden = value; }), whoSome),
     h("fieldset", {}, h("legend", {}, "Where"), segmented("Where", [[false, "Chosen screens"], [true, "Every screen"]], where.all, value => { where.all = value; whereSome.hidden = value; }), whereSome),
-    h("fieldset", {}, h("legend", {}, "When"), pickDays.node, h("div", { class: "two" }, field("from", "From", clock(rule?.from ?? "00:00")), field("to", "To", clock(rule?.to ?? "24:00"), "An earlier hour than the start means the next day."))),
+    h("fieldset", {}, h("legend", {}, "When"), pickDays.node, h("div", { class: "two" }, field("from", "From", from), field("to", "To", to, "An earlier hour than the start means the next day.")), week.node),
     toggle("enabled", "Rule is on", rule?.enabled ?? true),
   ], "Save rule", async values => {
     const pad = value => (/^\d:/.test(value) ? `0${value}` : value);
@@ -63,12 +68,16 @@ export async function rulesPage(ctx) {
   const { rules, groups, people, screens } = data, write = ctx.can("rules.write");
   const add = () => write && button("New rule", { mark: "plus", kind: "primary", onclick: () => editRule(null, data, ctx) });
   const flip = rule => busy(async () => { const { id, rev, name, who, where, days, from, to } = rule; await api("rules.save", { id, rev, name, who, where, days, from, to, enabled: !rule.enabled }); ctx.refresh(); });
+  if (write && ctx.detail === "new") {
+    history.replaceState(null, "", "#rules");
+    setTimeout(() => ctx.current() && editRule(null, data, ctx));
+  }
   return [pageHead("Access rules", "Every door is closed to everyone unless a rule here opens it.", add()),
     h("div", { class: "rules-layout" }, h("div", { class: "rule-list" }, rules.length ? rules.map(rule => h("article", { "data-key": rule.id, class: `card rule ${rule.enabled ? "" : "off"}` },
       h("header", {}, h("h2", {}, rule.name), rule.enabled ? tag("On", "good") : tag("Off")),
       h("dl", {}, h("div", {}, h("dt", {}, icon("user", 16), "Who"), h("dd", {}, rule.who.all ? "Everyone" : listText([...names(groups, rule.who.groups), ...names(people, rule.who.people)]) || "Nobody left")),
-        h("div", {}, h("dt", {}, icon("door", 16), "Where"), h("dd", {}, rule.where.all ? "Every screen" : listText([...rule.where.sites.map(site => `All of ${site}`), ...names(screens, rule.where.screens)]) || "No screens left")), h("div", {}, h("dt", {}, icon("clock", 16), "When"), h("dd", {}, whenText(rule)))),
-      write && h("div", { class: "actions" }, button("Edit", { onclick: () => editRule(rule, data, ctx) }), button(rule.enabled ? "Turn off" : "Turn on", { kind: "text", onclick: flip(rule) })))) : h("div", { class: "card" }, empty("No rules yet", "Start with one group, the doors it may open and the hours.", add()))),
+        h("div", {}, h("dt", {}, icon("door", 16), "Where"), h("dd", {}, rule.where.all ? "Every screen" : listText([...rule.where.sites.map(site => `All of ${site}`), ...names(screens, rule.where.screens)]) || "No screens left")), h("div", {}, h("dt", {}, icon("clock", 16), "When"), h("dd", {}, whenText(rule)))), weekMap(`Open: ${whenText(rule)}`).show(rule).node,
+      write && h("div", { class: "actions" }, button("Edit", { onclick: () => editRule(rule, data, ctx) }), button(rule.enabled ? "Turn off" : "Turn on", { kind: "text", onclick: flip(rule) })))) : h("div", { class: "card" }, empty("No rules yet", "Start with one group, the doors it may open and the hours.", add(), "key"))),
     h("div", {}, h("section", { class: "card" }, h("header", {}, h("h2", {}, "Groups"), write && button("New group", { mark: "plus", onclick: () => editGroup(null, ctx) })), groups.length ? h("ul", { class: "group-list" }, groups.map(group => h("li", {}, h("span", {}, group.name, h("small", {}, count(people.filter(person => person.groups.includes(group.id)).length, "person", "people"))), write && button("Edit", { kind: "text", "aria-label": `Edit ${group.name}`, onclick: () => editGroup(group, ctx) })))) : h("p", { class: "hint" }, "Groups let one rule cover many people.")),
       people.length && screens.length ? checker(data) : null))];
 }

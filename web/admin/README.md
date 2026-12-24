@@ -76,10 +76,18 @@ password is then in the function's log.
    exported from that phone's browser.
 3. The server checks the signature, takes the code out of the store (this
    succeeds once), applies the rules and writes the entry down.
-4. `/door` learns the answer, shows it above the code and gets the next code.
+4. `/door` learns the answer, shows it beside the code and gets the next code.
    The same dots carry on with it, so the change is not visible.
 
 An electric lock must act on the server's answer, never on what a phone shows.
+
+## The look
+
+Everything is drawn with the dots of the codes. `admin/js/dots.js` holds one
+set of dots that settles from each picture into the next: the sign at the door
+that becomes a check, the ring around the phone's camera, the empty lists.
+`day.js` draws a day as a clock of dots and `week.js` the hours of a rule.
+Large numbers use Doto, a typeface made of dots. Colours are in `base.css`.
 
 ## Roles
 

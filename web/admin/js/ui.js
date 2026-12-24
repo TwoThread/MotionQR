@@ -1,5 +1,6 @@
 // Shared pieces: buttons, dialogs, forms, tables, formatting.
 import { h, icon } from "./dom.js";
+import { mark } from "./dots.js";
 import { cascade, glider, leave, move } from "./motion.js";
 
 export { REASONS } from "./reasons.js";
@@ -28,7 +29,7 @@ export const iconButton = (mark, label, onclick, props = {}) => h("button", { ty
 export const tag = (label, kind = "") => h("span", { class: `tag ${kind}` }, label);
 export const statusTag = entry => tag(entry.ok ? "Allowed" : "Refused", entry.ok ? "good" : "bad");
 
-const TINTS = ["#d0c8ee", "#f9d9ec", "#cfe3f7", "#dcebd3", "#fbe3c8", "#e4e0da"];
+const TINTS = ["#dcd8ff", "#ffd9e0", "#ffe9b8", "#d3eafd", "#f0dcff", "#ffe0cc"];
 export function avatar(name, size = 40) {
   let sum = 0;
   for (const char of name) sum = (sum * 31 + char.codePointAt()) >>> 0;
@@ -36,7 +37,7 @@ export function avatar(name, size = 40) {
   return h("span", { class: "avatar", "aria-hidden": "true", style: { background: TINTS[sum % TINTS.length], width: `${size}px`, height: `${size}px`, "font-size": `${size * 0.36}px` } }, initials);
 }
 
-export const empty = (title, text, action) => h("div", { class: "empty" }, h("h3", {}, title), h("p", {}, text), action);
+export const empty = (title, text, action, sign = "seed") => h("div", { class: "empty" }, mark(sign, { size: 132, count: 120 }).node, h("h3", {}, title), h("p", {}, text), action);
 
 export function toast(message, kind = "good") {
   const node = h("div", { class: `toast ${kind}` }, icon(kind === "good" ? "check" : "warn", 18), message);

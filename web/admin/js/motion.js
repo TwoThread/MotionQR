@@ -59,14 +59,11 @@ export function countTo(node, from = 0, delay = 0) {
 
 // ---- charts ----
 
-/** Let the bars of a chart grow from their base. */
+/** Let the dots of a chart drop into their columns, from the bottom up. */
 export function grow(chart, delay = 0) {
   if (less.matches) return;
-  const flat = chart.matches(".split"), stacked = chart.matches(".columns"), round = flat ? 6 : stacked ? 0 : 14;
-  const bars = [...chart.querySelectorAll("i")], step = Math.min(90, 420 / bars.length), base = flat ? "0 100% 0 0" : "100% 0 0 0";
-  const ways = bars.map((bar, i) => move(bar, [{ clipPath: `inset(${base} round ${round}px)` }, { clipPath: `inset(0 round ${round}px)` }],
-    { duration: 850, delay: delay + i * step + (stacked && bar.matches(".no") ? 300 : 0) })); // the upper part follows the lower one
-  ways.push(...[...chart.querySelectorAll(".top b")].map(badge => pop(badge, delay + 750)));
+  const ways = [...chart.querySelectorAll("svg")].flatMap((column, i, all) => [...column.children].map((dot, j) =>
+    move(dot, { opacity: 0, transform: "translateY(-46px)" }, { duration: 520, delay: delay + i * Math.min(60, 420 / all.length) + j * 14 })));
   for (const way of ways) way.pause();
   whenSeen(chart, () => { for (const way of ways) way.play(); });
 }
@@ -104,14 +101,14 @@ function speak(heading, delay) {
   ways.at(-1).onfinish = () => { heading.textContent = text; };
 }
 
-const BLOCKS = ".page-head, .filters, .hero, .attention, .card, .side > *";
-const LISTS = ".faces, .doors, .entries, .group-list, .design-grid, .safety > div:last-child, .page-head > div, .hero > div, form";
+const BLOCKS = ".page-head, .filters, .day, .attention, .card, .side > *";
+const LISTS = ".faces, .doors, .entries, .group-list, .design-grid, .safety > div:last-child, .page-head > div, .day-words, .day-doors, form";
 
 /** What comes in one after the other inside a block. */
 function parts(block) {
   const rows = block.querySelectorAll("tbody tr");
   if (rows.length) return [...rows];
-  return [...block.children].flatMap(child => (child.matches(LISTS) ? [...child.children] : [child])).filter(child => !child.matches("h1, .cloud, .safety-art"));
+  return [...block.children].flatMap(child => (child.matches(LISTS) ? [...child.children] : [child])).filter(child => !child.matches("h1, .safety-art, .day-ring-side"));
 }
 
 /** Bring in a page that was just put into `holder`. */
@@ -123,9 +120,8 @@ export function enter(holder) {
     if (!block.matches(".page-head, .filters")) move(block, { opacity: 0, transform: "translateY(22px) scale(.97)" }, { delay, duration: 700 });
     for (const heading of block.querySelectorAll("h1")) speak(heading, delay + 60);
     cascade(parts(block), inside, 60);
-    move(block.querySelector(":scope > .cloud"), { opacity: 0, transform: "rotate(-80deg) scale(.5)" }, { delay: inside, duration: 1500 });
     move(block.querySelector(".safety-art"), [{ clipPath: "inset(100% 0 0 round 18px)" }, { clipPath: "inset(0 round 18px)" }], { delay: inside, duration: 900 });
-    for (const chart of block.querySelectorAll(".split, .bars, .columns")) grow(chart, inside + 150);
+    for (const chart of block.querySelectorAll(".columns")) grow(chart, inside + 150);
     for (const node of block.querySelectorAll("[data-count]")) countTo(node, 0, inside + 100);
   });
 }
@@ -136,7 +132,7 @@ export function enterRail(rail) {
   if (below) move(rail, { transform: "translateY(90px)" }, { duration: 700 });
   else move(rail, [{ clipPath: "inset(0 0 100% round 34px)" }, { clipPath: "inset(0 round 34px)" }], { duration: 950 });
   move(rail.querySelector(".rail-logo svg"), { opacity: 0, transform: "rotate(-140deg) scale(.3)" }, { delay: 180, duration: 1000 });
-  rail.querySelectorAll(".rail-links a, .rail > button").forEach((item, i) => move(item, { opacity: 0, transform: below ? "translateY(20px)" : "translateX(-26px)" }, { delay: 260 + i * 55 }));
+  rail.querySelectorAll(".rail-links > :not(.marker), .rail > button").forEach((item, i) => move(item, { opacity: 0, transform: below ? "translateY(20px)" : "translateX(-26px)" }, { delay: 260 + i * 55 }));
 }
 
 export function enterSignIn(page) {
@@ -145,7 +141,6 @@ export function enterSignIn(page) {
   if (title) speak(title, 120);
   cascade([...card.children].filter(node => node !== title), 80, 80);
   move(page.querySelector(".auth-art"), { opacity: 0, transform: "scale(.97)" }, { duration: 800 });
-  move(page.querySelector(".auth-art .cloud"), { opacity: 0, transform: "rotate(-60deg) scale(.6)" }, { delay: 150, duration: 1600 });
 }
 
 const keyed = holder => [...holder.querySelectorAll("[data-key]")];
@@ -154,7 +149,7 @@ export const keysIn = holder => new Set(keyed(holder).map(node => node.dataset.k
 export function welcome(holder, before) {
   if (!before.size) return;
   for (const node of keyed(holder).filter(({ dataset }) => !before.has(dataset.key))) {
-    if (node.matches("tr")) move(node, { opacity: 0, backgroundColor: "#d0c8ee" }, { duration: 1400 });
+    if (node.matches("tr")) move(node, { opacity: 0, backgroundColor: "#dcd8ff" }, { duration: 1400 });
     else pop(node, 100);
   }
 }

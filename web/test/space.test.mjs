@@ -246,6 +246,7 @@ function filmColor(pixels, x, y) {
 
 const customColors = {
   Cloud: { start: "#7e22ce", end: "#c2410c", background: "#fff5dc" },
+  Seed: { start: "#b8400a", end: "#7a1fa2", background: "#fff8e6" },
   Night: { start: "#fe6179", end: "#fbd06a", background: "#180d2c" },
   Sphere: { start: "#9b55ed", end: "#ff9be8", background: "#130421" },
 };

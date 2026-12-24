@@ -130,6 +130,16 @@ const READS = {
     };
   }],
 
+  /** The scans of one day, to draw: when, at which screen and whether it opened. No names. */
+  "day": ["overview", async ({ input }) => {
+    const { zone } = await settings(), now = local(Date.now(), zone);
+    const day = check.day(input, "day") || now.day;
+    const { items } = await readLog("entries", { from: moment(day, 0, zone), to: `(${moment(addDays(day, 1), 0, zone)}`, count: 3000 });
+    const doors = [...new Map(items.map(({ screenId, screen }) => [screenId, { id: screenId, name: screen }])).values()];
+    const place = new Map(doors.map(({ id }, i) => [id, i]));
+    return { day, today: now.day, minute: now.minutes, doors, scans: items.map(({ at, screenId, ok }) => [local(at, zone).minutes, place.get(screenId), ok ? 1 : 0]).reverse() };
+  }],
+
   "screens.list": ["screens.read", async () => ({ screens: await listScreens(), designs: (await all("designs")).sort(byName), codeSeconds: (await settings()).codeSeconds })],
   "people.list": ["people.read", async () => ({ people: (await all("people")).sort(byName), groups: (await all("groups")).sort(byName) })],
   "rules.list": ["rules.read", async () => {
@@ -217,7 +227,7 @@ const WRITES = {
     const speed = Math.round(input.speed * 10) / 10;
     if (!(speed >= 0.6 && speed <= 1.6)) throw invalid("speed");
     return store(ctx, "designs", before, {
-      ...before, name: check.text(input, "name", { max: 40 }), shape: check.choice(input, "shape", ["Cloud", "Night", "Sphere"]), motion: check.choice(input, "motion", ["Orbit", "Bloom", "Wave"]),
+      ...before, name: check.text(input, "name", { max: 40 }), shape: check.choice(input, "shape", ["Cloud", "Seed", "Night", "Sphere"]), motion: check.choice(input, "motion", ["Orbit", "Bloom", "Wave"]),
       speed, colors: readColors(input), title: check.text(input, "title", { min: 0, max: 60 }), subtitle: check.text(input, "subtitle", { min: 0, max: 100 }),
     }, "designs.save");
   }],

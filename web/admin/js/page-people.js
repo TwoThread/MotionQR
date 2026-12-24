@@ -79,18 +79,18 @@ export async function peoplePage(ctx) {
   if (open && ctx.detail) {
     const wanted = people.find(({ id }) => id === ctx.detail);
     history.replaceState(null, "", "#people");
-    if (wanted) setTimeout(() => ctx.current() && open(wanted));
+    if (wanted || ctx.detail === "new") setTimeout(() => ctx.current() && open(wanted ?? null));
   }
   const holder = h("div", { class: "card" });
   let words = "", group = "", status = "";
   const paint = () => {
     const found = people.filter(person => (!group || person.groups.includes(group)) && (!status || (status === "nophone" ? !person.device : person.status === status)) && `${person.name} ${person.email} ${person.phone} ${person.ref}`.toLowerCase().includes(words));
-    holder.replaceChildren(found.length ? table("People", [["Name", ({ name, email }) => h("span", { class: "who" }, avatar(name, 36), h("span", {}, name, email && h("small", {}, email)))], ["Groups", person => person.groups.map(id => tag(groups.find(other => other.id === id)?.name ?? ""))], ["Phone pass", ({ device }) => (device ? "Connected" : "None")], ["Until", ({ until }) => (until ? dayName(until, { dateStyle: "medium" }) : "No end")], ["Status", person => personTag(person)]], found, open) : empty("Nobody found", "Try another search."));
+    holder.replaceChildren(found.length ? table("People", [["Name", ({ name, email }) => h("span", { class: "who" }, avatar(name, 36), h("span", {}, name, email && h("small", {}, email)))], ["Groups", person => person.groups.map(id => tag(groups.find(other => other.id === id)?.name ?? ""))], ["Phone pass", ({ device }) => (device ? "Connected" : "None")], ["Until", ({ until }) => (until ? dayName(until, { dateStyle: "medium" }) : "No end")], ["Status", person => personTag(person)]], found, open) : empty("Nobody found", "Try another search.", null, "search"));
   };
   paint();
   const add = () => button("Add person", { mark: "plus", kind: "primary", onclick: () => open(null) });
   return [pageHead("People", `${count(people.length, "person", "people")} who may get access.`, write && [button("Import", { mark: "upload", onclick: () => importPeople(ctx) }), add()]),
     people.length ? [h("div", { class: "filters" }, h("input", { type: "search", placeholder: "Search by name, email or number", "aria-label": "Search people", oninput: event => { words = event.target.value.toLowerCase(); paint(); } }),
       select([["", "All groups"], ...groups.map(({ id, name }) => [id, name])], "", { "aria-label": "Group", onchange: event => { group = event.target.value; paint(); } }), select([["", "Any status"], ["active", "Active"], ["suspended", "Suspended"], ["nophone", "No phone pass"]], "", { "aria-label": "Status", onchange: event => { status = event.target.value; paint(); } })), holder]
-      : h("div", { class: "card" }, empty("Add the first person", "People enter with a pass on their phone. Adding someone does not open any door until an access rule does.", write && add()))].flat();
+      : h("div", { class: "card" }, empty("Add the first person", "People enter with a pass on their phone. Adding someone does not open any door until an access rule does.", write && add(), "user"))].flat();
 }

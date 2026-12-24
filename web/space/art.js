@@ -1,14 +1,15 @@
 import { travel } from "./travel.js";
-import { FLOW, MESH_RADIUS, FIELD_SIZE, projectMesh } from "./field.js";
+import { FLOW, MESH_RADIUS, FIELD_SIZE, meshContour, projectMesh } from "./field.js";
 import { drawSphere, SPHERE } from "./sphere.js";
 
 export const DEFAULT = { shape: "Cloud", motion: "Orbit", speed: 1 };
-export const SHAPES = ["Cloud", "Night", "Sphere"];
+export const SHAPES = ["Cloud", "Seed", "Night", "Sphere"];
 export const MOTIONS = ["Orbit", "Bloom", "Wave"];
 
 // The original dot colors at full density (204), from shadow to highlight.
 export const PALETTES = {
   Cloud: { start: "#33a5ef", end: "#3381da", background: "#ffffff" },
+  Seed: { start: "#492fea", end: "#e0355f", background: "#ffffff" },
   Night: { start: "#412fcc", end: "#21b4cc", background: "#000000" },
   Sphere: SPHERE,
 };
@@ -45,7 +46,7 @@ function colorize(data, colors) {
 
 const { sin, cos, sqrt } = Math;
 const buffers = new WeakMap();
-let surface, cloudSurface;
+let surface, cloudSurface, seedSurface;
 
 // Derive the slow, whole-body turn and breath from the ID.
 // The faster local trajectories carry the recoverable motion packets.
@@ -60,6 +61,22 @@ function signature(shown) {
   return signatures.get(frames);
 }
 
+/** The three spots of the code nearest to a dot, and how much it follows each. */
+function follow(x, y) {
+  let a0 = 0, a1 = 0, a2 = 0, p = 0, q = 0, h = 0;
+  for (let j = 0; j < FLOW.length; j++) {
+    const d = (FLOW[j].x - x) ** 2 + (FLOW[j].y - y) ** 2;
+    const w = 1 / (0.000048 + d * d);
+    if (w > p) {
+      h = q; a2 = a1; q = p; a1 = a0; p = w; a0 = j;
+    } else if (w > q) {
+      h = q; a2 = a1; q = w; a1 = j;
+    } else if (w > h) { h = w; a2 = j; }
+  }
+  const total = p + q + h;
+  return { a0, a1, a2, p: p / total, q: q / total, h: h / total };
+}
+
 // Attach each dot on the sheet to the three nearest samples once.
 function buildSurface(cloud = false) {
   // A repeatable scatter keeps each grain attached to its own patch.
@@ -70,20 +87,22 @@ function buildSurface(cloud = false) {
     const x = px / MESH_RADIUS + (cloud ? 0.043 * jitter() : 0);
     const y = py / MESH_RADIUS + (cloud ? 0.043 * jitter() : 0);
     const edge = Math.min(1, Math.max(0, (sqrt(x * x + y * y) - 0.68) / 0.43));
-    let a0 = 0, a1 = 0, a2 = 0, p = 0, q = 0, h = 0;
-    for (let j = 0; j < FLOW.length; j++) {
-      const d = (FLOW[j].x - x) ** 2 + (FLOW[j].y - y) ** 2;
-      const w = 1 / (0.000048 + d * d);
-      if (w > p) {
-        h = q; a2 = a1; q = p; a1 = a0; p = w; a0 = j;
-      } else if (w > q) {
-        h = q; a2 = a1; q = w; a1 = j;
-      } else if (w > h) { h = w; a2 = j; }
-    }
-    const total = p + q + h;
-    points.push({ x, y, u, v, wave, depth, radius, edge, a0, a1, a2, p: p / total, q: q / total, h: h / total });
+    points.push({ x, y, u, v, wave, depth, radius, edge, ...follow(x, y) });
   });
   return points;
+}
+
+// The same outline, filled the way a sunflower sets its seeds: each dot a
+// golden angle after the last. Nothing folds over anything, so every dot is
+// seen, and the light runs through the spirals.
+const SEEDS = 1900;
+function buildSeed() {
+  return Array.from({ length: SEEDS }, (_, i) => {
+    const r = sqrt((i + 0.5) / SEEDS), angle = i * Math.PI * (3 - sqrt(5)), reach = r * meshContour(angle);
+    const x = reach * cos(angle), y = reach * sin(angle);
+    const edge = Math.min(1, Math.max(0, (reach - 0.68) / 0.43));
+    return { x, y, u: angle, v: 1.1 * r, wave: 0, depth: 1 - r * r, radius: 1, edge, ...follow(x, y) };
+  });
 }
 
 /** `frames`: the patterns of an ID, or a Stream of one code after another. */
@@ -108,8 +127,8 @@ export function draw(g, frames, design, seconds, time = seconds * design.speed) 
     vx[i] = offsets[i] * FLOW[i].dx;
     vy[i] = offsets[i] * FLOW[i].dy;
   }
-  const cloud = design.shape !== "Night";
-  const points = cloud ? (cloudSurface ??= buildSurface(true)) : (surface ??= buildSurface());
+  const cloud = design.shape !== "Night", seeds = design.shape === "Seed";
+  const points = seeds ? (seedSurface ??= buildSeed()) : cloud ? (cloudSurface ??= buildSurface(true)) : (surface ??= buildSurface());
   const data = image.data;
   new Uint32Array(data.buffer).fill(0xff000000);
   const t = time * 0.56;
@@ -143,7 +162,7 @@ export function draw(g, frames, design, seconds, time = seconds * design.speed) 
     const base = (1.60 + 0.60 * strength + 0.16 * depth) * scale * (0.68 + 0.32 * radius) + 0.53;
     // Depth changes the apparent area gradually. Limit the radius and
     // peak emission even where the folds overlap.
-    const size = Math.min(2.75 * scale + 0.52, (cloud ? base * 0.79 : base) * Math.exp(0.024 * d));
+    const size = seeds ? (5.1 + 3.6 * strength) * scale * Math.exp(0.03 * d) + 0.5 : Math.min(2.75 * scale + 0.52, (cloud ? base * 0.79 : base) * Math.exp(0.024 * d));
     const shading = Math.min(1.42, 0.90 * Math.exp(0.081 * d));
     if (cx < size || cy < size || cx >= n - size || cy >= n - size) continue;
     const inv = 1 / (size * size);
