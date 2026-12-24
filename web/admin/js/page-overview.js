@@ -1,13 +1,13 @@
 import { api } from "./api.js";
-import { heroCloud } from "./auth.js";
 import { DEFAULT_DESIGN, cloud } from "./cloud.js";
+import { busiestHour, dayRing, hours } from "./day.js";
 import { h, icon, svg } from "./dom.js";
-import { cascade, countTo, glider, grow, leave, move, rise } from "./motion.js";
+import { mark } from "./dots.js";
+import { cascade, countTo, glider, grow, leave, move, pop, rise } from "./motion.js";
 import { editPerson } from "./page-people.js";
 import { REASONS, addDays, ago, avatar, busy, button, confirmDialog, count, dayName, iconButton, number, segmented, statusTag, tag, toast } from "./ui.js";
 
 const sum = (days, key) => days.reduce((total, day) => total + day[key], 0);
-const share = (part, whole) => (whole ? Math.round(100 * part / whole) : 0);
 
 const ALERTS = {
   offline: ({ name }) => [`${name} is offline`, "It has not asked for a code in the last minute", "#screens"],
@@ -16,51 +16,88 @@ const ALERTS = {
   ending: ({ name, until }) => [`Access of ${name} ends soon`, `Last day: ${dayName(until)}`, "#people"],
 };
 
+const ROWS = 11;
+/** A column of dots for each day. Filled dots are allowed, rings refused. */
 function columns(days) {
-  const top = Math.max(1, ...days.map(({ ok, no }) => ok + no));
-  return h("div", { class: "columns", role: "list", "aria-label": "Scans per day" }, days.map(({ day, ok, no }) =>
-    h("div", { class: "column", role: "listitem", tabindex: 0, "aria-label": `${dayName(day)}: ${ok} allowed, ${no} refused`, "data-tip": `${dayName(day)}: ${ok} allowed, ${no} refused` },
-      h("i", { class: "no", style: { height: `${100 * no / top}%` } }), h("i", { class: "ok", style: { height: `${100 * ok / top}%` } }),
-      h("span", {}, days.length < 10 ? dayName(day, { weekday: "short" }) : [0, 10, 20, 29].includes(days.findIndex(other => other.day === day)) ? dayName(day) : ""))));
+  const wide = days.length < 10 ? 4 : 1, top = Math.max(1, ...days.map(({ ok, no }) => ok + no)), each = Math.ceil(top / (ROWS * wide));
+  const rows = Math.max(3, Math.ceil(Math.max(...days.map(({ ok, no }) => Math.round(ok / each) + Math.min(no, Math.ceil(no / each)))) / wide));
+  const dots = ({ ok, no }) => {
+    const refused = Math.min(no, Math.ceil(no / each)), all = Math.round(ok / each) + refused;
+    return svg("svg", { viewBox: `0 0 ${wide * 10} ${rows * 10}`, preserveAspectRatio: "xMidYMax meet", "aria-hidden": "true" }, Array.from({ length: all }, (_, i) =>
+      svg("circle", { class: i < all - refused ? "ok" : "no", cx: 5 + 10 * (i % wide), cy: rows * 10 - 5 - 10 * Math.floor(i / wide), r: i < all - refused ? 3.7 : 2.9 })));
+  };
+  return [h("div", { class: "columns", role: "list", "aria-label": "Scans per day" }, days.map((day, i) =>
+    h("div", { class: "column", role: "listitem", tabindex: 0, "aria-label": `${dayName(day.day)}: ${day.ok} allowed, ${day.no} refused`, "data-tip": `${dayName(day.day)}: ${day.ok} allowed, ${day.no} refused` },
+      dots(day), h("span", {}, days.length < 10 ? dayName(day.day, { weekday: "short" }) : [0, 10, 20, 29].includes(i) ? dayName(day.day) : "")))), each];
 }
 
 function statistics(days, totals) {
-  const body = h("div", {}), figure = (n, kind) => h("strong", { class: kind, "data-count": n }, number(n));
+  const body = h("div", {}), figure = (n, name) => h("div", {}, h("strong", { class: "digits", "data-count": n }, number(n)), h("span", {}, name));
   let shown = null;
   const paint = length => {
     const now = days.slice(-length), before = days.slice(-2 * length, -length), ok = sum(now, "ok"), no = sum(now, "no"), past = sum(before, "ok");
-    const change = past ? Math.round(100 * (ok - past) / past) : null;
-    body.replaceChildren(h("div", { class: "figures" }, figure(ok), figure(no, "second"), h("span", {}, h("i", { class: "key ok" }), "allowed ", h("i", { class: "key no" }), "refused", change !== null && h("small", {}, `${change >= 0 ? "+" : ""}${change}% entries vs. the ${length} days before`))),
-      columns(now),
-      h("div", { class: "pair" }, h("a", { href: "#screens", class: "sub" }, h("strong", {}, `${totals.online} / ${totals.activeScreens}`), "screens online"), h("a", { href: "#rules", class: "sub" }, h("strong", {}, number(totals.rules)), "access rules on")));
+    const change = past ? Math.round(100 * (ok - past) / past) : null, [chart, each] = columns(now);
+    body.replaceChildren(h("div", { class: "figures" }, figure(ok, "allowed"), figure(no, "refused"), change !== null && h("p", { class: "hint" }, `${change >= 0 ? "+" : ""}${change}% entries compared with the ${length} days before`)), chart,
+      h("p", { class: "hint chart-key" }, h("i", { class: "key ok" }), "allowed", h("i", { class: "key no" }), "refused", h("span", {}, each > 1 ? `one dot is ${each} scans` : "one dot is one scan")));
     if (shown) {
       body.querySelectorAll("[data-count]").forEach((node, i) => countTo(node, shown[i]));
-      grow(body.querySelector(".columns"));
+      grow(chart);
     }
     shown = [ok, no];
   };
   paint(7);
-  return h("section", { class: "card stats" }, h("header", {}, h("h2", {}, "Statistics"), segmented("Period", [[7, "Weekly"], [30, "Monthly"]], 7, paint)), body);
+  return h("section", { class: "card stats" }, h("header", {}, h("h2", {}, "Scans per day"), segmented("Period", [[7, "Week"], [30, "Month"]], 7, paint)), body,
+    h("div", { class: "pair" }, h("a", { href: "#screens", class: "sub" }, h("strong", {}, `${totals.online} of ${totals.activeScreens}`), "screens online"), h("a", { href: "#rules", class: "sub" }, h("strong", {}, number(totals.rules)), "access rules on")));
 }
 
-function today(day, doors) {
-  const total = day.ok, rest = total - doors.reduce((all, { count: n }) => all + n, 0);
-  const parts = [...doors, ...(rest > 0 ? [{ name: "Other", count: rest }] : [])];
-  return h("section", { class: "card today" }, h("header", {}, h("h2", { class: "small" }, "Entries today"), h("a", { class: "round", href: "#activity", "aria-label": "Open the activity log" }, icon("arrow"))),
-    h("strong", { class: "huge", "data-count": total }, number(total)),
-    total ? [h("div", { class: "split", "aria-hidden": "true" }, parts.map(({ count: n }, i) => h("i", { class: `p${i}`, style: { "flex-grow": n } }))),
-      h("ul", { class: "legend" }, parts.map(({ name, count: n }, i) => h("li", {}, h("i", { class: `key p${i}` }), h("span", {}, name), h("b", {}, `${share(n, total)}%`))))] : h("p", { class: "hint" }, "Entries appear here after the first scan of the day."));
-}
-
-function busiest(hours) {
-  const parts = [["Morning", 5, 12], ["Midday", 12, 17], ["Evening", 17, 29]].map(([name, from, to]) => {
-    let n = 0;
-    for (let hour = from; hour < to; hour++) n += hours[hour % 24];
-    return { name, n };
-  });
-  const total = parts.reduce((all, { n }) => all + n, 0), top = Math.max(...parts.map(({ n }) => n));
-  return h("section", { class: "card busiest" }, h("h2", { class: "small" }, "Busiest time"), total ? h("div", { class: "bars" }, parts.map(({ name, n }) =>
-    h("div", { "data-tip": `${name}: ${count(n, "entry", "entries")} in 7 days`, tabindex: 0, class: n === top ? "top" : "" }, h("b", {}, `${share(n, total)}%`), h("i", { style: { height: `${72 * n / top}%` } }), h("span", {}, name)))) : h("p", { class: "hint" }, "No entries in the last 7 days."));
+const LIVE_MS = 8000;
+/** The day as a ring, with what it says in words beside it. It stays up to date by itself. */
+function dayPanel(ctx, recent, onnew) {
+  let day = "", data = null, door = null, asked = 0;
+  const title = h("h1", {}, " "), text = h("p", { class: "day-text" }), list = h("div", { class: "day-doors", role: "group", "aria-label": "Show one screen" });
+  const total = h("strong", { class: "digits" }), under = h("span", {}), centre = h("div", { class: "ring-centre", "aria-live": "polite" }, total, under), note = h("p", { class: "ring-note" });
+  const middle = hour => {
+    const scans = door === null ? data.scans : data.scans.filter(scan => scan[1] === door), ok = hour ? hour.ok : scans.filter(scan => scan[2]).length;
+    total.textContent = number(ok);
+    under.textContent = hour ? hours(hour.hour) : ok === 1 ? "entry" : "entries";
+  };
+  const ring = dayRing(420, middle);
+  const words = () => {
+    const live = data.day === data.today, ok = data.scans.filter(scan => scan[2]).length, no = data.scans.length - ok, peak = busiestHour(data.scans);
+    const when = live ? "today" : `on ${dayName(data.day, { weekday: "long", day: "numeric", month: "short" })}`;
+    title.textContent = !data.scans.length ? (live ? "Quiet so far. The first scan of the day will land here." : `No scans ${when}.`) : `${count(ok, "entry", "entries")} ${when}${peak === null ? "" : `, busiest ${live ? "so far " : ""}around ${String(peak).padStart(2, "0")}:00`}.`;
+    const last = live && recent()[0];
+    text.textContent = [no ? `${count(no, "scan was", "scans were")} refused.` : data.scans.length ? "Nobody was refused." : "", last ? `Last: ${last.person || "someone unknown"} at ${last.screen || "a screen"}, ${ago(last.at)}.` : ""].filter(Boolean).join(" ");
+    const doors = data.doors.map(({ name }, i) => ({ name, i, n: data.scans.filter(scan => scan[1] === i && scan[2]).length })).sort((a, b) => b.n - a.n).slice(0, 4);
+    list.replaceChildren(...(doors.length > 1 ? doors : []).map(({ name, i, n }) => h("button", { type: "button", "aria-pressed": String(door === i), onclick: () => { door = door === i ? null : i; ring.only(door); for (const node of list.children) node.setAttribute("aria-pressed", "false"); if (door !== null) list.children[doors.findIndex(item => item.i === door)].setAttribute("aria-pressed", "true"); middle(null); } }, h("span", {}, name || "Unknown"), h("b", {}, number(n)))));
+    note.textContent = data.scans.length ? `${ring.each > 1 ? `One dot is ${ring.each} scans` : "One dot is one scan"}. Rings were refused.` : "";
+  };
+  const load = async (options = {}) => {
+    const mine = ++asked, next = await api("day", { day });
+    if (mine !== asked) return;
+    const before = data, fresh = !before || before.day !== next.day, more = !fresh && next.scans.length !== before.scans.length;
+    if (!fresh && !more && next.minute === before.minute) return;
+    if (fresh) door = null;
+    if (more) await onnew();
+    data = next;
+    ring.show(next, options);
+    middle(null);
+    words();
+    if (fresh && before) { rise(title); rise(text, 60); cascade(list.children, 100); }
+  };
+  const node = h("section", { class: "day" }, h("div", { class: "day-words" }, title, text, list, h("div", { class: "actions" }, ctx.can("people.write") && button("Add person", { mark: "plus", kind: "light", onclick: () => editPerson(null, ctx) }))), h("div", { class: "day-ring-side" }, h("div", { class: "ring-holder" }, ring.node, centre), note));
+  const follow = async () => {
+    await new Promise(done => setTimeout(done, LIVE_MS));
+    if (!node.isConnected) return;
+    if (!document.hidden && !document.querySelector("dialog[open]")) await load().catch(() => {}); // the next try is soon
+    follow();
+  };
+  follow();
+  return { node, load, pick: next => {
+    day = next;
+    if (node.getBoundingClientRect().bottom < 200) node.scrollIntoView({ behavior: "smooth" }); // on a narrow window the days are below
+    return load({ spread: 0.25 });
+  } };
 }
 
 const EACH_MS = 7000; // how long one thing to look at stays
@@ -97,11 +134,12 @@ function attention(alerts, total, screens) {
   return holder;
 }
 
+const art = (name, colors = "sky") => h("div", { class: "safety-art" }, mark(name, { size: 92, count: 110, colors, calm: true }).node);
 function safety({ lockdown }, { can, me, refresh }) {
   const change = async on => { await api("lockdown", { on }); toast(on ? "Every door is closed" : "Doors work again"); refresh(); };
-  if (lockdown) return h("section", { class: "card safety alarm" }, h("div", { class: "safety-art" }, icon("lock", 44)), h("div", {}, h("h2", {}, "Lockdown is on"), h("p", {}, "No code opens any door until it is lifted."), can("lockdown") && button("Lift lockdown", { mark: "unlock", kind: "light", onclick: busy(() => change(false)) })));
-  if (!me.mfa) return h("section", { class: "card safety" }, h("div", { class: "safety-art" }, icon("shield", 44)), h("div", {}, h("h2", {}, "Protect your account"), h("p", {}, "Add a second step to your sign-in."), h("a", { class: "button lavender", href: "#settings" }, icon("shield", 18), "Turn it on")));
-  return h("section", { class: "card safety" }, h("div", { class: "safety-art" }, icon("shield", 44)), h("div", {}, h("h2", {}, "Lockdown is off"), h("p", {}, "In an emergency, close every door at once."),
+  if (lockdown) return h("section", { class: "card safety alarm" }, art("lock", ["#ffffff", "#ffd1d4"]), h("div", {}, h("h2", {}, "Lockdown is on"), h("p", {}, "No code opens any door until it is lifted."), can("lockdown") && button("Lift lockdown", { mark: "unlock", kind: "light", onclick: busy(() => change(false)) })));
+  if (!me.mfa) return h("section", { class: "card safety" }, art("shield"), h("div", {}, h("h2", {}, "Protect your account"), h("p", {}, "Add a second step to your sign-in."), h("a", { class: "button lavender", href: "#settings" }, icon("shield", 18), "Turn it on")));
+  return h("section", { class: "card safety" }, art("shield"), h("div", {}, h("h2", {}, "Lockdown is off"), h("p", {}, "In an emergency, close every door at once."),
     can("lockdown") && button("Lockdown", { mark: "lock", kind: "lavender", onclick: () => confirmDialog("Close every door?", "Nobody will be able to enter with a code, including staff. Make sure there is another way in and out.", "Start lockdown", () => change(true)) })));
 }
 
@@ -109,7 +147,7 @@ function calendar(last, onpick) {
   let end = last, chosen = last;
   const title = h("h2", { class: "big" }), row = h("div", { class: "days" }), marker = glider(row);
   const earlier = iconButton("left", "Earlier days", () => turn(-6)), later = iconButton("right", "Later days", () => turn(6));
-  const mark = smooth => {
+  const choose = smooth => {
     let on = null;
     for (const node of row.querySelectorAll("button")) {
       node.setAttribute("aria-pressed", String(node.dataset.day === chosen));
@@ -121,8 +159,8 @@ function calendar(last, onpick) {
     const days = Array.from({ length: 6 }, (_, i) => addDays(end, i - 5)), month = dayName(end, { month: "long", year: "numeric" });
     if (title.textContent !== month) { title.textContent = month; if (title.isConnected) rise(title); }
     later.disabled = end >= last;
-    row.replaceChildren(marker.marker, ...days.map(day => h("button", { type: "button", "data-day": day, "aria-label": dayName(day, { dateStyle: "full" }), onclick: () => { chosen = day; mark(true); onpick(day); } }, h("span", {}, dayName(day, { weekday: "short" })), h("b", {}, String(Number(day.slice(8)))))));
-    mark(false);
+    row.replaceChildren(marker.marker, ...days.map(day => h("button", { type: "button", "data-day": day, "aria-label": dayName(day, { dateStyle: "full" }), onclick: () => { chosen = day; choose(true); onpick(day); } }, h("span", {}, dayName(day, { weekday: "short" })), h("b", {}, String(Number(day.slice(8)))))));
+    choose(false);
   };
   const turn = by => { end = addDays(end, by); paint(); move(row, { opacity: 0, transform: `translateX(${by * 7}px)` }, { duration: 550 }); };
   paint();
@@ -135,6 +173,7 @@ function recent(first) {
   let result = "all", day = "";
   const list = h("div", { class: "entries" }), all = h("a", { href: "#activity", class: "round", "aria-label": "Open the activity log" }, icon("arrow"));
   let asked = 0;
+  let latest = first;
   const paint = items => list.replaceChildren(...(items.length ? items.slice(0, 5).map(entryCard) : [h("p", { class: "hint" }, "Nothing here.")]));
   const load = async () => {
     const mine = ++asked;
@@ -143,35 +182,36 @@ function recent(first) {
     paint(items);
     cascade(list.children);
   };
-  const tabs = h("div", { class: "tabs" }, [["all", "All"], ["ok", "Allowed"], ["no", "Refused"]].map(([key, label]) => h("button", { type: "button", "data-result": key, onclick: () => { result = key; mark(); busyLoad(); } }, label)));
+  const tabs = h("div", { class: "tabs" }, [["all", "All"], ["ok", "Allowed"], ["no", "Refused"]].map(([key, label]) => h("button", { type: "button", "data-result": key, onclick: () => { result = key; show(); busyLoad(); } }, label)));
   const line = glider(tabs);
-  const mark = () => { for (const node of tabs.querySelectorAll("button")) { node.setAttribute("aria-pressed", String(node.dataset.result === result)); if (node.dataset.result === result) line.to(node); } };
+  const show = () => { for (const node of tabs.querySelectorAll("button")) { node.setAttribute("aria-pressed", String(node.dataset.result === result)); if (node.dataset.result === result) line.to(node); } };
   const busyLoad = async () => { try { await load(); } catch (error) { toast(error.message, "bad"); } };
-  mark();
+  show();
   paint(first);
-  return { node: h("section", {}, h("header", {}, h("h2", {}, "Activity"), all), tabs, list), pick: next => { day = next; busyLoad(); } };
+  const renew = async () => {
+    const { items } = await api("activity.list", { result: "all" });
+    const known = new Set(latest.map(({ id }) => id)), news = items.filter(({ id }) => !known.has(id)).length;
+    latest = items;
+    if (day || result !== "all") return;
+    paint(items);
+    [...list.children].slice(0, news).forEach(node => pop(node));
+  };
+  return { node: h("section", {}, h("header", {}, h("h2", {}, "Activity"), all), tabs, list), pick: next => { day = next; return busyLoad(); }, latest: () => latest, renew };
 }
 
 export async function overviewPage(ctx) {
   const data = await api("overview");
   const { people, screens, designs, totals } = data;
   const designOf = screen => designs.find(({ id }) => id === screen.designId) ?? DEFAULT_DESIGN;
-  const activity = recent(data.recent);
-  const add = () => editPerson(null, ctx);
-  const hero = heroCloud(360);
-  const follow = event => { // the cloud leans a little towards the pointer
-    const box = event.currentTarget.getBoundingClientRect();
-    hero.style.setProperty("--dx", `${((event.clientX - box.left) / box.width - 0.5) * 22}px`);
-    hero.style.setProperty("--dy", `${((event.clientY - box.top) / box.height - 0.5) * 22}px`);
-  };
+  const activity = recent(data.recent), today = dayPanel(ctx, activity.latest, activity.renew);
+  const pick = async day => { try { await Promise.all([activity.pick(day), today.pick(day)]); } catch (error) { toast(error.message, "bad"); } };
+  await today.load();
   return h("div", { class: "overview" },
-    h("div", { class: "left" },
-      h("section", { class: "hero", onpointermove: follow }, h("div", {}, h("h1", {}, `Every door in ${ctx.org}, in one place`), h("p", {}, "Add people, decide where and when they can enter, and see every scan as it happens."), ctx.can("people.write") && button("Add person", { mark: "plus", kind: "primary", onclick: add })), hero),
-      h("section", { class: "card members" }, h("header", {}, h("h2", {}, "People"), h("a", { href: "#people", class: "hint" }, number(totals.people)), ctx.can("people.write") && iconButton("plus", "Add person", add)),
-        people.length ? h("div", { class: "faces", tabindex: 0, "aria-label": "Newest people" }, people.map(({ id, name }) => h("a", { href: `#people/${id}`, "data-key": id }, avatar(name, 64), h("span", {}, name)))) : h("p", { class: "hint" }, "No people yet.")),
-      today(data.days.at(-1), data.doors), busiest(data.hours), statistics(data.days, totals),
-      h("div", { class: "stack" }, attention(data.alerts, data.alertCount, totals.screens), safety(data, ctx))),
-    h("aside", { class: "side" }, calendar(data.today, activity.pick),
+    h("div", { class: "left" }, today.node, statistics(data.days, totals),
+      h("div", { class: "stack" }, attention(data.alerts, data.alertCount, totals.screens), safety(data, ctx),
+        h("section", { class: "card members" }, h("header", {}, h("h2", {}, "New people"), h("a", { href: "#people", class: "hint" }, `All ${number(totals.people)}`)),
+          people.length ? h("div", { class: "faces" }, people.slice(0, 5).map(({ id, name }) => h("a", { href: `#people/${id}`, "data-key": id, title: name }, avatar(name, 48), h("span", {}, name.split(" ")[0])))) : h("p", { class: "hint" }, "No people yet.")))),
+    h("aside", { class: "side" }, calendar(data.today, pick),
       h("section", {}, h("header", {}, h("h2", {}, "Screens"), h("a", { href: "#screens", class: "round", "aria-label": "Open screens" }, icon("arrow"))),
         screens.length ? h("div", { class: "doors", tabindex: 0, "aria-label": "Screens" }, screens.map(screen => h("a", { href: `#screens/${screen.id}`, class: "door-card" }, h("div", { class: "face", style: { background: designOf(screen).colors.background } }, cloud(designOf(screen), { size: 200, hover: true }).node), h("strong", {}, screen.name), h("small", {}, screen.site), screenTag(screen)))) : h("p", { class: "hint" }, "No screens yet.")),
       activity.node));

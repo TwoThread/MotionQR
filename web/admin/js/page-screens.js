@@ -42,16 +42,22 @@ export async function screensPage(ctx) {
   if (open && ctx.detail) {
     const wanted = screens.find(({ id }) => id === ctx.detail);
     history.replaceState(null, "", "#screens");
-    if (wanted) setTimeout(() => ctx.current() && open(wanted));
+    if (wanted || ctx.detail === "new") setTimeout(() => ctx.current() && open(wanted ?? null));
   }
   const holder = h("div", { class: "card" });
+  // Each screen beside its own code, which moves under the pointer.
+  const face = id => {
+    const design = designs.find(other => other.id === id) ?? DEFAULT_DESIGN, node = h("span", { class: "thumb" }, cloud(design, { size: 120, hover: true }).node);
+    node.style.background = design.colors.background;
+    return node;
+  };
   let words = "", site = "";
   const paint = () => {
     const found = screens.filter(screen => (!site || screen.site === site) && `${screen.name} ${screen.site} ${screen.note}`.toLowerCase().includes(words));
-    holder.replaceChildren(found.length ? table("Screens", [["Name", ({ name }) => name], ["Site", screen => screen.site], ["Design", ({ designId }) => designs.find(({ id }) => id === designId)?.name ?? "Default"], ["New code", screen => `Every ${screen.codeSeconds ?? codeSeconds} s`], ["Status", screenTag], ["Last seen", ({ seen }) => (seen ? ago(seen) : "Never")]], found, open) : empty("No screens found", "Try another search."));
+    holder.replaceChildren(found.length ? table("Screens", [["Name", ({ name, designId }) => h("span", { class: "who" }, face(designId), name)], ["Site", screen => screen.site], ["Design", ({ designId }) => designs.find(({ id }) => id === designId)?.name ?? "Default"], ["New code", screen => `Every ${screen.codeSeconds ?? codeSeconds} s`], ["Status", screenTag], ["Last seen", ({ seen }) => (seen ? ago(seen) : "Never")]], found, open) : empty("No screens found", "Try another search.", null, "search"));
   };
   paint();
   return [pageHead("Screens", `${count(screens.length, "screen")} at ${count(sites.length, "site")}. Each one shows a fresh code that works once.`, add),
     screens.length ? [h("div", { class: "filters" }, h("input", { type: "search", placeholder: "Search screens", "aria-label": "Search screens", oninput: event => { words = event.target.value.toLowerCase(); paint(); } }), select([["", "All sites"], ...sites.map(name => [name, name])], "", { "aria-label": "Site", onchange: event => { site = event.target.value; paint(); } })), holder]
-      : h("div", { class: "card" }, empty("Add your first screen", "A screen is any display by a door: a tablet, a monitor, an old phone.", open && button("Add screen", { mark: "plus", kind: "primary", onclick: () => open(null) })))].flat();
+      : h("div", { class: "card" }, empty("Add your first screen", "A screen is any display by a door: a tablet, a monitor, an old phone.", open && button("Add screen", { mark: "plus", kind: "primary", onclick: () => open(null) }), "door"))].flat();
 }
