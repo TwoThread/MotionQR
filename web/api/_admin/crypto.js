@@ -2,8 +2,25 @@
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import { adminSecret } from "./config.js";
+import { Refusal } from "./errors.js";
 
-const scrypt = promisify(crypto.scrypt);
+// Each check takes 64 MB and most of a second. A few run at once and some may
+// wait; a flood of sign-ins is turned away instead of using up the server.
+const AT_ONCE = 3, MOST_WAITING = 24;
+const work = promisify(crypto.scrypt), queue = [];
+let running = 0;
+async function scrypt(...args) {
+  if (running >= AT_ONCE) {
+    if (queue.length >= MOST_WAITING) throw new Refusal(503, "overloaded");
+    await new Promise(next => queue.push(next)); // the one that ends passes its place on
+  } else running++;
+  try {
+    return await work(...args);
+  } finally {
+    if (queue.length) queue.shift()();
+    else running--;
+  }
+}
 
 export const newId = () => crypto.randomBytes(9).toString("base64url");
 export const newToken = () => crypto.randomBytes(32).toString("base64url");

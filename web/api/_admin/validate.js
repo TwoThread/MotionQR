@@ -1,4 +1,5 @@
 // Input checks. Each returns the clean value or throws a Refusal naming the field.
+import { BlockList, isIP } from "node:net";
 import { invalid } from "./errors.js";
 
 // Control characters and direction overrides can make a name look like another.
@@ -57,6 +58,27 @@ export function ids(input, field, known, max = 500) {
   return unique;
 }
 
+/** Addresses and networks, such as "203.0.113.7, 2001:db8::/32". */
+export function networks(input, field) {
+  const list = [...new Set(text(input, field, { min: 0, max: 500 }).split(/[\s,;]+/).filter(Boolean))];
+  for (const item of list) {
+    const [address, bits, more] = item.split("/"), family = isIP(address);
+    const right = family && more === undefined && (bits === undefined || (/^\d{1,3}$/.test(bits) && Number(bits) >= 1 && Number(bits) <= (family === 4 ? 32 : 128)));
+    if (!right || list.length > 20) throw invalid(field);
+  }
+  return list;
+}
+export function withinNetworks(ip, list) {
+  const plain = ip.replace(/^::ffff:(?=\d+\.)/i, ""), family = version => (version === 4 ? "ipv4" : "ipv6");
+  if (!isIP(plain)) return false;
+  const allowed = new BlockList();
+  for (const item of list) {
+    const [address, bits] = item.split("/"), kind = isIP(address);
+    allowed.addSubnet(address, Number(bits ?? (kind === 4 ? 32 : 128)), family(kind));
+  }
+  return allowed.check(plain, family(isIP(plain)));
+}
+
 /** A calendar day "YYYY-MM-DD", or "" when it is not set. */
 export function day(input, field) {
   const value = input[field] ?? "";
@@ -71,13 +93,17 @@ export function clock(input, field) {
   return input[field];
 }
 
+const COMMON = /password|passw0rd|qwerty|asdfgh|letmein|welcome|iloveyou|administrator|admin|motion|0123456789|123456789|12345678|1234567|123456|12345|1234/g;
+
 export function password(input, { name = "", email: mail = "" } = {}, field = "password") {
   const value = input[field];
   if (typeof value !== "string" || value.length < 12) throw invalid(field, "too_short");
   if (value.length > 128) throw invalid(field, "too_long");
   const low = value.toLowerCase();
   const own = [mail.split("@")[0], ...name.toLowerCase().split(" ")].filter(part => part.length >= 4);
-  if (new Set(low).size < 6 || /^(password|qwerty|123456|letmein|admin)/.test(low) || own.some(part => low.includes(part))) {
+  // What is left without the usual words and the digits and signs around them must still be long.
+  const rest = low.replace(COMMON, "").replace(/^[\W\d_]+|[\W\d_]+$/g, "");
+  if (new Set(low).size < 6 || (rest.length < 8 && COMMON.test(low)) || /^(password|qwerty|123456|letmein|admin)/.test(low) || own.some(part => low.includes(part))) {
     throw invalid(field, "weak");
   }
   return value;

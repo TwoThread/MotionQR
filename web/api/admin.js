@@ -8,6 +8,7 @@ import { perform } from "./_admin/ops.js";
 
 export default endpoint(async ctx => {
   await loadSession(ctx);
+  if (!ctx.session) await limit(`anyone:${ctx.net}`, 240, 60);
   if (Object.hasOwn(openOps, ctx.op)) return openOps[ctx.op](ctx);
   if (ctx.session?.stage !== "full") throw new Refusal(401, "signed_out");
   await limit(`admin:${ctx.admin.id}`, 600, 60);

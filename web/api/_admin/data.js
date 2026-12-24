@@ -59,10 +59,35 @@ export async function exclusive(work) {
 const AUDIT_DAYS = 365;
 const stamp = () => Date.now() + Math.floor(Math.random() * 1000) / 1000; // tells apart entries of one millisecond
 
+// What someone should hear about at once. deploy/monitor.sh sends these on. They
+// leave the server, so they say what happened but not who, where from or to whom.
+const TELL = {
+  "setup": "The dashboard was set up.", "login.new": "Someone signed in to the dashboard from a new browser.", "login.flood": "Many failed sign-ins to the dashboard in the last hour.",
+  "password.changed": "A dashboard password was changed.", "password.reset": "A dashboard password was reset with a link.", "mfa.disabled": "Two-step verification was turned off for an account.",
+  "passkey.added": "A passkey was added to an account.", "passkey.copied": "A passkey was refused: it looks copied.",
+  "invite.accepted": "A new person joined the dashboard team.", "team.save": "The role or status of a team member was changed.", "team.reset": "A password reset link was made for a team member.", "team.delete": "Someone was removed from the dashboard team.",
+  "keys.create": "A new API key was created.", "settings.save": "The dashboard's settings were changed.", "lockdown.on": "Lockdown started: every door is closed.", "lockdown.off": "The lockdown was lifted.",
+};
+export const MOST_TOLD = 100;
+
 export async function audit(actor, op, target = "", detail = "", ip = "") {
   const at = stamp();
   const entry = { id: newId(), at, by: actor?.id ?? null, name: actor?.name ?? "", op, target, detail, ip };
-  await run(["ZADD", "audit", at, JSON.stringify(entry)], ["ZREMRANGEBYSCORE", "audit", "-inf", at - AUDIT_DAYS * 864e5]);
+  const tell = Object.hasOwn(TELL, op) ? `${new Date(at).toISOString().slice(0, 16)}Z ${detail === "recovery" ? `${TELL[op]} A recovery code was used.` : TELL[op]}` : null;
+  await run(["ZADD", "audit", at, JSON.stringify(entry)], ["ZREMRANGEBYSCORE", "audit", "-inf", at - AUDIT_DAYS * 864e5],
+    ...(tell ? [["RPUSH", "outbox", tell], ["LTRIM", "outbox", -MOST_TOLD, -1]] : []));
+}
+
+/**
+ * Failed attempts are counted for everyone together. Beyond a number in an
+ * hour they are not written down one by one: a stranger could fill the store,
+ * and with it stop the doors.
+ */
+const FAILURES = { tell: 30, write: 300 };
+export async function auditFailure(actor, op, ip) {
+  const [, count] = await run(["SET", "rate:failures", 0, "EX", 3600, "NX"], ["INCR", "rate:failures"]);
+  if (count <= FAILURES.write) await audit(actor, op, "", "", ip);
+  if (count === FAILURES.tell) await audit(null, "login.flood", "", "", ip);
 }
 
 export async function recordEntry({ person, screen, ok, reason, settings: { zone, retentionDays } }) {

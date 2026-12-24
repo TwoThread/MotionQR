@@ -4,7 +4,7 @@ import { cascade, enter } from "./motion.js";
 import { REASONS, avatar, busy, button, dateTime, empty, input, pageHead, saveCsv, segmented, statusTag, table, toast } from "./ui.js";
 
 const AUDIT = {
-  "setup": "Set up the dashboard", "login": "Signed in", "login.failed": "Failed sign-in", "mfa.failed": "Wrong verification code", "confirm.failed": "Wrong password when confirming", "password.changed": "Changed their password", "password.reset": "Reset their password",
+  "setup": "Set up the dashboard", "login": "Signed in", "login.new": "Signed in from a new browser", "login.flood": "Many failed sign-ins in an hour", "activity.export": "Exported the entry log", "login.failed": "Failed sign-in", "mfa.failed": "Wrong verification code", "confirm.failed": "Wrong password when confirming", "password.changed": "Changed their password", "password.reset": "Reset their password",
   "mfa.enabled": "Turned on two-step verification", "mfa.disabled": "Turned off two-step verification", "signed_out_everywhere": "Signed out everywhere", "invite.accepted": "Joined the team",
   "screens.save": "Saved screen", "screens.pair": "Made a connection link for", "screens.paired": "Display connected", "screens.unpair": "Disconnected the display of", "screens.delete": "Deleted screen", "designs.save": "Saved design", "designs.delete": "Deleted design",
   "people.save": "Saved person", "people.import": "Imported people", "people.invite": "Made a phone pass for", "people.enrolled": "Phone connected", "people.revoke": "Removed the phone of", "people.delete": "Deleted person", "groups.save": "Saved group", "groups.delete": "Deleted group",

@@ -4,19 +4,26 @@
 // its hash. It ends after 30 idle minutes, after 12 hours, and at once when
 // the account is suspended, changes role or password, or signs out everywhere
 // (each of those raises the account's `epoch`).
+//
+// A browser that signed in fully is remembered by a second cookie. It proves
+// nothing by itself. It gives that browser its own count of wrong attempts, so
+// a stranger who keeps guessing cannot lock the owner out, and it is how a
+// sign-in from a new browser is noticed.
 import { checkPassword, hashPassword, matchTotp, newId, newRecoveryCodes, newToken, newTotpSecret, readablePassword, seal, sha256, unseal } from "./crypto.js";
-import { all, audit, exclusive, get, need, put, remove, settings } from "./data.js";
+import { all, audit, auditFailure, exclusive, get, need, put, remove, settings } from "./data.js";
 import { Refusal, invalid } from "./errors.js";
 import { clearLimit, cookie, limit, setCookie } from "./http.js";
 import { one, run } from "./redis.js";
-import { permissionsOf } from "./roles.js";
+import { mayManage, permissionsOf } from "./roles.js";
 import { email, password, text, typed } from "./validate.js";
 
-const COOKIE = "__Host-mqadmin";
+const COOKIE = "__Host-mqadmin", KNOWN = "__Host-mqknown", KNOWN_S = 180 * 86400, MOST_KNOWN = 20;
 const IDLE_S = 30 * 60, ABSOLUTE_MS = 12 * 3600e3, SUDO_MS = 10 * 60e3, HALF_S = 5 * 60;
 export const INVITE_S = 48 * 3600, RESET_S = 3600;
 
 const saveSession = (hash, session, seconds) => one("SET", `session:${hash}`, JSON.stringify(session), "EX", seconds);
+/** Only a session that is still there: one that was just signed out must not come back. */
+const updateSession = (hash, session, seconds) => one("SET", `session:${hash}`, JSON.stringify(session), "EX", seconds, "XX");
 
 async function startSession(ctx, admin, stage) {
   if (ctx.session) await one("DEL", `session:${ctx.session.hash}`); // never keep an id from before signing in
@@ -43,17 +50,46 @@ export async function loadSession(ctx) {
   Object.assign(ctx, { session, admin });
   if (session.stage === "full" && now - session.seen > 60e3) {
     const { hash: _, ...rest } = session;
-    await saveSession(hash, { ...rest, seen: now }, IDLE_S);
+    await updateSession(hash, { ...rest, seen: now }, IDLE_S);
   }
 }
 
-export function needSudo({ session }) {
-  if (Date.now() - session.sudo > SUDO_MS) throw new Refusal(403, "reauth");
+/** The password must have been given in the last ten minutes, or in the last `ms`. */
+export function needSudo({ session }, ms = SUDO_MS) {
+  if (Date.now() - session.sudo > ms) throw new Refusal(403, "reauth");
 }
 
-const signOutEverywhere = admin => ({ ...admin, epoch: admin.epoch + 1 });
+// ---- browsers that signed in before ----
+
+const browserOf = ({ req }) => {
+  const token = cookie(req, KNOWN);
+  return token && /^[\w-]{43}$/.test(token) ? sha256(token) : null;
+};
+const knows = (admin, browser) => Boolean(browser && admin?.browsers?.some(({ id }) => id === browser));
+
+/** The account with this browser on its list. Sets the cookie when it has none. */
+function remember(ctx, admin) {
+  let browser = browserOf(ctx);
+  if (!browser) {
+    const token = newToken();
+    browser = sha256(token);
+    setCookie(ctx.res, KNOWN, token, KNOWN_S);
+  }
+  const others = (admin.browsers ?? []).filter(({ id, at }) => id !== browser && at > Date.now() - KNOWN_S * 1000);
+  return { ...admin, browsers: [{ id: browser, at: Date.now() }, ...others].slice(0, MOST_KNOWN) };
+}
+
+/** Write down a completed sign-in and start the session. `how`: "", "recovery" or "passkey". */
+async function signIn(ctx, admin, how = "") {
+  const known = knows(admin, browserOf(ctx));
+  const saved = await exclusive(async () => put("admins", { ...remember(ctx, await need("admins", admin.id)), lastLoginAt: Date.now() }));
+  await startSession(ctx, saved, "full");
+  await audit(saved, known ? "login" : "login.new", "", how, ctx.ip);
+}
+
+const signOutEverywhere = admin => ({ ...admin, epoch: admin.epoch + 1, browsers: [] });
 async function saveAndContinue(ctx, admin) {
-  await startSession(ctx, await put("admins", admin), "full");
+  await startSession(ctx, await put("admins", remember(ctx, admin)), "full");
 }
 
 export const publicAdmin = ({ id, email: mail, name, role, status, totp, createdAt, lastLoginAt, rev }) =>
@@ -64,11 +100,36 @@ export const newAdmin = async ({ mail, name, role, secret }) => ({
   mustChange: false, totp: null, totpStep: 0, recovery: [], epoch: 1, createdAt: Date.now(), lastLoginAt: null,
 });
 
-/** Make a link secret. Only its hash is stored, and it works once. */
+/**
+ * Make a link secret for value.id. Only its hash is stored, and it works once.
+ * The one made before for the same id stops working.
+ */
 export async function makeLink(kind, value, seconds) {
-  const token = newToken();
-  await one("SET", `${kind}:${sha256(token)}`, JSON.stringify(value), "EX", seconds);
+  await dropLink(kind, value.id);
+  const token = newToken(), hash = sha256(token);
+  await run(["SET", `${kind}:${hash}`, JSON.stringify(value), "EX", seconds], ["SET", `link:${kind}:${value.id}`, hash, "EX", seconds]);
   return token;
+}
+/** Take back a link that was not used yet. */
+export async function dropLink(kind, id) {
+  const hash = await one("GETDEL", `link:${kind}:${id}`);
+  if (hash) await one("DEL", `${kind}:${hash}`);
+}
+
+/** A link gives no more than its maker could give now. Those from the server itself have no maker. */
+async function makerStands({ by }, role) {
+  if (!by) return true;
+  const maker = await get("admins", by);
+  return maker?.status === "active" && mayManage(maker.role, role);
+}
+/** The account that a reset link is for, while nothing about it has changed since. */
+async function resetTarget(reset) {
+  const admin = reset && (await get("admins", reset.id));
+  return admin && admin.epoch === reset.epoch && (await makerStands(reset, admin.role)) ? admin : null;
+}
+async function openInvite(link) {
+  const invite = link && (await get("invites", link.id));
+  return invite && (await makerStands({ by: invite.byId }, invite.role)) ? invite : null;
 }
 const linkKey = (kind, input) => `${kind}:${sha256(typed(input, "token"))}`;
 export const takeLink = async (kind, input) => JSON.parse((await one("GETDEL", linkKey(kind, input))) ?? "null");
@@ -126,81 +187,86 @@ export const openOps = {
   },
 
   async "auth.login"(ctx) {
-    const { input, ip } = ctx;
+    const { input, ip, net } = ctx;
     const mail = text(input, "email", { max: 160 }).toLowerCase(), secret = typed(input, "password");
-    // Per address and account, per address, and per account from everywhere.
-    const pair = `login:${sha256(`${ip}|${mail}`)}`;
-    await limit(`login-ip:${ip}`, 40, 900);
-    await limit(pair, 8, 900);
-    await limit(`login-account:${sha256(mail)}`, 100, 3600);
-    const admin = (await all("admins")).find(other => other.email === mail);
+    const admin = (await all("admins")).find(other => other.email === mail), browser = browserOf(ctx);
+    // A browser that signed in before has its own count. Others: per network
+    // and account, per network, and per account from everywhere.
+    const own = knows(admin, browser) ? `login-known:${sha256(`${browser}|${mail}`)}` : `login:${sha256(`${net}|${mail}`)}`;
+    if (!knows(admin, browser)) {
+      await limit(`login-ip:${net}`, 40, 900);
+      await limit(`login-account:${sha256(mail)}`, 60, 3600);
+    }
+    await limit(own, 8, 900);
     const right = await checkPassword(secret, admin?.password);
     if (!right || admin.status !== "active") {
-      await audit(admin ?? { id: null, name: mail }, "login.failed", "", "", ip); // for unknown addresses too, so both take as long
+      await auditFailure(admin ?? { id: null, name: mail }, "login.failed", ip); // for unknown addresses too, so both take as long
       throw new Refusal(401, "bad_login");
     }
-    await clearLimit(pair);
+    await clearLimit(own);
     if (admin.totp) {
       await startSession(ctx, admin, "mfa");
       return;
     }
-    await exclusive(async () => put("admins", { ...(await need("admins", admin.id)), lastLoginAt: Date.now() }));
-    await startSession(ctx, admin, "full");
-    await audit(admin, "login", "", "", ip);
+    await signIn(ctx, admin);
   },
 
   async "auth.verify"(ctx) {
     const { admin, session, input, ip } = ctx;
     if (session?.stage !== "mfa") throw new Refusal(401, "signed_out");
     const code = typed(input, "code").replace(/\s/g, "");
-    await limit(`mfa:${admin.id}`, 10, 900);
+    // Whoever gets here has the password. Six digits must hold against that
+    // for years, so there is also a count for the day.
+    const browser = browserOf(ctx), count = `${admin.id}:${knows(admin, browser) ? browser : "new"}`;
+    await limit(`mfa:${count}`, 10, 900);
+    await limit(`mfa-day:${count}`, 30, 86400);
     const ok = await exclusive(async () => {
       const spent = await spendCode(await need("admins", admin.id), code);
-      if (spent) await put("admins", { ...spent, lastLoginAt: Date.now() });
+      if (spent) await put("admins", spent);
       return Boolean(spent);
     });
     if (!ok) {
-      await audit(admin, "mfa.failed", "", "", ip);
+      await auditFailure(admin, "mfa.failed", ip);
       throw invalid("code", "wrong");
     }
-    await clearLimit(`mfa:${admin.id}`);
-    await startSession(ctx, admin, "full");
-    await audit(admin, "login", "", /^\d{6}$/.test(code) ? "" : "recovery", ip);
+    await run(["DEL", `rate:mfa:${count}`], ["DEL", `rate:mfa-day:${count}`]);
+    await signIn(ctx, admin, /^\d{6}$/.test(code) ? "" : "recovery");
   },
 
-  async "auth.link"({ input, ip }) {
-    await limit(`link:${ip}`, 30, 900);
-    const invite = await peekLink("invite", input);
-    if (invite && (await get("invites", invite.id))) return { kind: "invite", email: invite.email, name: invite.name, role: invite.role };
-    const reset = await peekLink("reset", input);
-    const admin = reset && (await get("admins", reset.id));
+  async "auth.link"({ input, net }) {
+    await limit(`link:${net}`, 30, 900);
+    const invite = await openInvite(await peekLink("invite", input));
+    if (invite) return { kind: "invite", email: invite.email, name: invite.name, role: invite.role };
+    const admin = await resetTarget(await peekLink("reset", input));
     if (!admin) throw badLink();
     return { kind: "reset", email: admin.email, name: admin.name, role: admin.role };
   },
 
   /** Choose a password through an invitation or a reset link. */
   async "auth.accept"(ctx) {
-    const { input, ip } = ctx;
-    await limit(`link:${ip}`, 30, 900);
-    const invite = await peekLink("invite", input);
-    if (invite) {
+    const { input, ip, net } = ctx;
+    await limit(`link:${net}`, 30, 900);
+    const link = await peekLink("invite", input);
+    if (link) {
+      const invite = await openInvite(link);
+      if (!invite) throw badLink();
       const name = text(input, "name");
       const secret = password(input, { name, email: invite.email });
       return exclusive(async () => {
-        if (!(await takeLink("invite", input)) || !(await get("invites", invite.id))) throw badLink();
+        if (!(await takeLink("invite", input)) || !(await openInvite(link))) throw badLink();
         await remove("invites", invite.id);
         if ((await all("admins")).some(({ email: mail }) => mail === invite.email)) throw badLink();
-        const admin = await put("admins", await newAdmin({ mail: invite.email, name, role: invite.role, secret }));
+        const admin = await put("admins", remember(ctx, await newAdmin({ mail: invite.email, name, role: invite.role, secret })));
         await audit(admin, "invite.accepted", "", admin.role, ip);
         await startSession(ctx, admin, "full");
       });
     }
     const reset = await peekLink("reset", input);
-    const known = reset && (await get("admins", reset.id));
+    const known = await resetTarget(reset);
     if (!known) throw badLink();
     const hash = await hashPassword(password(input, known));
     await exclusive(async () => {
-      if (!(await takeLink("reset", input))) throw badLink();
+      if (!(await takeLink("reset", input)) || !(await resetTarget(reset))) throw badLink();
       const admin = signOutEverywhere(await need("admins", known.id));
       await put("admins", { ...admin, password: hash, mustChange: false, ...(reset.clearMfa && { totp: null, recovery: [] }) });
       await audit(admin, "password.reset", "", "", ip);
@@ -219,7 +285,7 @@ export const openOps = {
 async function confirmPassword({ admin, input, ip }, field = "password") {
   await limit(`confirm:${admin.id}`, 8, 900);
   if (!(await checkPassword(typed(input, field), admin.password))) {
-    await audit(admin, "confirm.failed", "", "", ip);
+    await auditFailure(admin, "confirm.failed", ip);
     throw invalid(field, "wrong");
   }
   await clearLimit(`confirm:${admin.id}`);
@@ -243,7 +309,7 @@ export const ownOps = {
   async "me.confirm"(ctx) {
     await confirmPassword(ctx);
     const { hash, ...session } = ctx.session;
-    await saveSession(hash, { ...session, sudo: Date.now() }, IDLE_S);
+    await updateSession(hash, { ...session, sudo: Date.now() }, IDLE_S);
   },
 
   async "me.password"(ctx) {

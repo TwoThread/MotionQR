@@ -3,6 +3,7 @@
 const TEXT = {
   offline: "No connection. Check your network and try again.", server_error: "Something went wrong on the server. Try again.", busy: "Someone else is saving right now. Try again.",
   forbidden: "Your role does not allow this.", not_found: "This no longer exists. Refresh the page.", conflict: "Someone changed this meanwhile. Close and open it again.",
+  overloaded: "The server is busy with many sign-ins. Try again in a moment.",
   bad_login: "Wrong username or password.", signed_out: "You were signed out. Sign in again.", link_expired: "This link was already used or has expired. Ask for a new one.",
   last_owner: "There must be at least one active owner.", too_many: "The limit for this list was reached.", too_large: "This file is too large.",
 };

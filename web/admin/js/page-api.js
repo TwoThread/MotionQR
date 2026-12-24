@@ -6,8 +6,9 @@ const SCOPES = { "codes.create": "Create codes", "codes.verify": "Verify codes",
 
 function create(scopes, ctx) {
   const chosen = picker("scopes", "What it may do", scopes.map(scope => [scope, SCOPES[scope]]), []);
-  const box = dialog("New API key", form([field("name", "Name", input({ maxlength: 40, autofocus: true, placeholder: "Gym app server" })), chosen.node, field("days", "Works for", select([[30, "30 days"], [90, "90 days"], [365, "1 year"]], 90))], "Create key", async values => {
-    const { key } = await api("keys.create", { name: values.name, scopes: chosen.value(), days: Number(values.days) });
+  const box = dialog("New API key", form([field("name", "Name", input({ maxlength: 40, autofocus: true, placeholder: "Gym app server" })), chosen.node, field("days", "Works for", select([[30, "30 days"], [90, "90 days"], [365, "1 year"]], 90)),
+    field("networks", "Only from these addresses (optional)", input({ maxlength: 500, placeholder: "203.0.113.7, 2001:db8::/32" }), "The addresses of your server. A stolen key then does not work from anywhere else.")], "Create key", async values => {
+    const { key } = await api("keys.create", { name: values.name, scopes: chosen.value(), networks: values.networks, days: Number(values.days) });
     box.close();
     dialog("Your new key", [h("p", {}, "Copy it now. It is not shown again."), secretBox(key), h("p", { class: "hint" }, "Keep it on your server. Never put it in an app or a web page.")]);
     ctx.refresh();

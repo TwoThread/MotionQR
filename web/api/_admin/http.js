@@ -2,6 +2,7 @@
 //
 // Every call is a POST with JSON {op, input}. A page of another site cannot
 // send one: it would need this content type, the X-MQ header and our Origin.
+import { isIPv6 } from "node:net";
 import { missingSettings } from "./config.js";
 import { Refusal } from "./errors.js";
 import { one, run } from "./redis.js";
@@ -44,6 +45,18 @@ function checkOrigin({ headers }) {
 export const addressOf = req =>
   ((process.env.VERCEL || process.env.BEHIND_PROXY) && req.headers["x-real-ip"]) || req.socket?.remoteAddress || "local";
 
+/**
+ * What limits count by. One home or phone gets 2^64 IPv6 addresses, the last
+ * four groups, so those count as one caller.
+ */
+export function networkOf(ip) {
+  const plain = ip.replace(/^::ffff:(?=\d+\.)/i, "").replace(/%.*$/, "");
+  if (!isIPv6(plain)) return plain;
+  const [head, tail] = plain.split("::").map(part => (part ? part.split(":") : []));
+  const groups = tail ? [...head, ...Array(Math.max(0, 8 - head.length - tail.length)).fill("0"), ...tail] : head;
+  return `${groups.slice(0, 4).map(group => parseInt(group, 16).toString(16)).join(":")}::/64`;
+}
+
 export function cookie(req, name) {
   for (const part of (req.headers.cookie ?? "").split(";")) {
     const at = part.indexOf("=");
@@ -54,7 +67,8 @@ export function cookie(req, name) {
 
 // "__Host-" makes the browser insist on Secure, on Path=/ and on no Domain.
 export function setCookie(res, name, value, maxAge) {
-  res.setHeader("Set-Cookie", `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`);
+  const others = [res.getHeader("Set-Cookie") ?? []].flat().filter(line => !line.startsWith(`${name}=`));
+  res.setHeader("Set-Cookie", [...others, `${name}=${value}; Path=/; Max-Age=${maxAge}; HttpOnly; Secure; SameSite=Strict`]);
 }
 
 /** Count an attempt and refuse when there were more than `limit` in the window. */
@@ -85,7 +99,8 @@ export const endpoint = answer => async (req, res) => {
     if (typeof op !== "string" || !input || typeof input !== "object" || Array.isArray(input)) throw new Refusal(400, "bad_request");
     const needs = missingSettings();
     if (needs.length) throw new Refusal(503, "not_configured", { needs });
-    send(res, 200, { ok: true, data: (await answer({ req, res, op, input, ip: addressOf(req) })) ?? null });
+    const ip = addressOf(req);
+    send(res, 200, { ok: true, data: (await answer({ req, res, op, input, ip, net: networkOf(ip) })) ?? null });
   } catch (error) {
     if (error instanceof Refusal) return send(res, error.status, { error: { code: error.code, ...error.extra } });
     console.error(error);

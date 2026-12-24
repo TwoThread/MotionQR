@@ -1,7 +1,7 @@
 // Everything the dashboard can ask for, with the permission each call needs.
 // Writes run one at a time (see `exclusive`) and are written to the audit log.
 import { lowContrast } from "../../space/art.js";
-import { INVITE_S, RESET_S, makeLink, needSudo, publicAdmin } from "./auth.js";
+import { INVITE_S, RESET_S, dropLink, makeLink, needSudo, publicAdmin } from "./auth.js";
 import { newId, newToken, sha256 } from "./crypto.js";
 import { all, audit, dailyCounts, exclusive, fresh, get, lastSeen, mapOf, need, put, putAll, readLog, remove, saveSettings, settings } from "./data.js";
 import { Refusal, conflict, forbidden, invalid } from "./errors.js";
@@ -13,6 +13,7 @@ import { addDays, local, moment, validZone } from "./time.js";
 import * as check from "./validate.js";
 
 const MOST = { people: 10000, screens: 10000, groups: 200, rules: 500, designs: 100, keys: 50, admins: 200 };
+const HOUR = 3600e3; // changes to who can enter ask for the password once an hour, those to accounts every ten minutes
 const LINK_S = 15 * 60, ENROLL_S = 48 * 3600, ONLINE_MS = 60e3;
 const CODE_SECONDS = { min: 10, max: 300 }; // how long a code stays on a screen
 
@@ -31,7 +32,7 @@ async function draft(kind, input, blank = {}) {
   return record;
 }
 
-const changed = (before, after) => Object.keys(after).filter(key => key !== "rev" && JSON.stringify(before[key]) !== JSON.stringify(after[key])).join(", ");
+const changed = (before, after) => Object.keys(after).filter(key => !["rev", "epoch", "browsers"].includes(key) && JSON.stringify(before[key]) !== JSON.stringify(after[key])).join(", ");
 const byName = (a, b) => a.name.localeCompare(b.name);
 
 async function store(ctx, kind, before, after, op) {
@@ -145,7 +146,8 @@ const READS = {
     return { ...verdict, rules: rules.filter(rule => coversPerson(rule, person) && coversScreen(rule, screen)).map(({ name, enabled, days, from, to }) => ({ name, enabled, days, from, to })) };
   }],
 
-  "activity.list": ["activity.read", async ({ input }) => {
+  "activity.list": ["activity.read", async ({ input, admin, ip }) => {
+    if (input.export === true) await audit(admin, "activity.export", "", "", ip);
     const { zone } = await settings();
     const from = check.day(input, "from"), until = check.day(input, "until");
     const result = check.choice({ result: input.result ?? "all" }, "result", ["all", "ok", "no"]);
@@ -192,15 +194,17 @@ const WRITES = {
     const screen = await need("screens", check.id(ctx.input));
     await audit(ctx.admin, "screens.pair", screen.name, "", ctx.ip);
     return { token: await makeLink("pair", { id: screen.id }, LINK_S), seconds: LINK_S };
-  }],
+  }, HOUR],
   "screens.unpair": ["screens.write", async ctx => {
     const screen = await need("screens", check.id(ctx.input));
+    await dropLink("pair", screen.id);
     await put("screens", { ...screen, keyHash: null });
     await one("DEL", `seen:${screen.id}`);
     await audit(ctx.admin, "screens.unpair", screen.name, "", ctx.ip);
   }],
   "screens.delete": ["screens.write", async ctx => {
     const screen = await need("screens", check.id(ctx.input));
+    await dropLink("pair", screen.id);
     await remove("screens", screen.id);
     await dropFromRules("where", "screens", [screen.id]);
     await audit(ctx.admin, "screens.delete", screen.name, "", ctx.ip);
@@ -223,7 +227,7 @@ const WRITES = {
     await audit(ctx.admin, "designs.delete", design.name, "", ctx.ip);
   }],
 
-  "people.save": ["people.write", ctx => savePerson(ctx, ctx.input)],
+  "people.save": ["people.write", ctx => savePerson(ctx, ctx.input), HOUR],
   "people.import": ["people.write", async ctx => {
     const { rows } = ctx.input;
     if (!Array.isArray(rows) || !rows.length || rows.length > 500) throw invalid("rows");
@@ -246,21 +250,23 @@ const WRITES = {
     await putAll("people", people);
     await audit(ctx.admin, "people.import", "", String(people.length), ctx.ip);
     return { count: people.length };
-  }],
+  }, HOUR],
   /** A link that puts the pass on this person's phone, and takes it off the previous one. */
   "people.invite": ["people.write", async ctx => {
     const person = await need("people", check.id(ctx.input));
     await audit(ctx.admin, "people.invite", person.name, "", ctx.ip);
     return { token: await makeLink("enroll", { id: person.id }, ENROLL_S), seconds: ENROLL_S };
-  }],
+  }, HOUR],
   "people.revoke": ["people.write", async ctx => {
     const person = await need("people", check.id(ctx.input));
+    await dropLink("enroll", person.id);
     if (person.device) await remove("devices", person.device.id);
     await put("people", { ...person, device: null });
     await audit(ctx.admin, "people.revoke", person.name, "", ctx.ip);
   }],
   "people.delete": ["people.write", async ctx => {
     const person = await need("people", check.id(ctx.input));
+    await dropLink("enroll", person.id);
     if (person.device) await remove("devices", person.device.id);
     await remove("people", person.id);
     await dropFromRules("who", "people", [person.id]);
@@ -300,7 +306,7 @@ const WRITES = {
     if (next.where.all) next.where = { all: true, sites: [], screens: [] };
     else if (!next.where.sites.length && !next.where.screens.length) throw invalid("where", "required");
     return store(ctx, "rules", before, next, "rules.save");
-  }],
+  }, HOUR],
   "rules.delete": ["rules.write", async ctx => {
     const rule = await need("rules", check.id(ctx.input));
     await remove("rules", rule.id);
@@ -314,14 +320,15 @@ const WRITES = {
     if ((await all("admins")).some(other => other.email === mail)) throw invalid("email", "taken");
     await room("admins");
     for (const old of await all("invites")) if (old.email === mail || old.expiresAt < Date.now()) await remove("invites", old.id);
-    const invite = { id: newId(), email: mail, name, role, by: admin.name, expiresAt: Date.now() + INVITE_S * 1000 };
+    const invite = { id: newId(), email: mail, name, role, by: admin.name, byId: admin.id, expiresAt: Date.now() + INVITE_S * 1000 };
     await put("invites", invite);
     await audit(admin, "team.invite", mail, role, ctx.ip);
-    return { token: await makeLink("invite", invite, INVITE_S), seconds: INVITE_S };
+    return { token: await makeLink("invite", { id: invite.id }, INVITE_S), seconds: INVITE_S };
   }, "sudo"],
   "team.uninvite": ["team.write", async ctx => {
     const invite = await need("invites", check.id(ctx.input));
     if (!mayManage(ctx.admin.role, invite.role)) throw forbidden();
+    await dropLink("invite", invite.id);
     await remove("invites", invite.id);
     await audit(ctx.admin, "team.uninvite", invite.email, "", ctx.ip);
   }],
@@ -333,14 +340,14 @@ const WRITES = {
     targets(ctx, target);
     if (!mayManage(admin.role, role)) throw forbidden();
     if (target.role === "owner" && (role !== "owner" || status !== "active")) await keepAnOwner(target);
-    return publicAdmin(await store(ctx, "admins", target, { ...target, role, status, epoch: target.epoch + 1 }, "team.save"));
+    return publicAdmin(await store(ctx, "admins", target, { ...target, role, status, epoch: target.epoch + 1, browsers: [] }, "team.save"));
   }, "sudo"],
   "team.reset": ["team.write", async ctx => {
     const target = await need("admins", check.id(ctx.input));
     targets(ctx, target);
     const clearMfa = check.flag(ctx.input, "clearMfa");
     await audit(ctx.admin, "team.reset", target.email, clearMfa ? "mfa" : "", ctx.ip);
-    return { token: await makeLink("reset", { id: target.id, clearMfa }, RESET_S), seconds: RESET_S };
+    return { token: await makeLink("reset", { id: target.id, clearMfa, epoch: target.epoch, by: ctx.admin.id }, RESET_S), seconds: RESET_S };
   }, "sudo"],
   "team.delete": ["team.write", async ctx => {
     const target = await need("admins", check.id(ctx.input));
@@ -357,7 +364,7 @@ const WRITES = {
     if (!scopes.length) throw invalid("scopes", "required");
     const days = check.choice(input, "days", [30, 90, 365]);
     const id = newId(), secret = newToken();
-    const key = { id, name: check.text(input, "name", { max: 40 }), scopes, hash: sha256(secret), createdAt: Date.now(), expiresAt: Date.now() + days * 864e5, by: ctx.admin.name };
+    const key = { id, name: check.text(input, "name", { max: 40 }), scopes, networks: check.networks(input, "networks"), hash: sha256(secret), createdAt: Date.now(), expiresAt: Date.now() + days * 864e5, by: ctx.admin.name };
     await put("keys", key);
     await audit(ctx.admin, "keys.create", key.name, scopes.join(", "), ctx.ip);
     return { key: `mqk_${id}_${secret}` }; // shown once: only the hash is kept
@@ -365,6 +372,7 @@ const WRITES = {
   "keys.delete": ["settings.write", async ctx => {
     const key = await need("keys", check.id(ctx.input));
     await remove("keys", key.id);
+    await one("DEL", `key-used:${key.id}`);
     await audit(ctx.admin, "keys.delete", key.name, "", ctx.ip);
   }],
 
@@ -398,6 +406,6 @@ export async function perform(ctx) {
   const op = OPS.get(ctx.op);
   if (!op) throw new Refusal(400, "bad_request");
   if (!can(ctx.admin.role, op.permission)) throw forbidden();
-  if (op.sudo) needSudo(ctx);
+  if (op.sudo) needSudo(ctx, op.sudo === "sudo" ? undefined : op.sudo);
   return op.work(ctx);
 }

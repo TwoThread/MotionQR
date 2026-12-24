@@ -74,6 +74,7 @@ const COMMANDS = {
   MGET: (...keys) => keys.map(key => entry(key)?.value ?? null),
   SET(key, value, ...options) {
     if (options.includes("NX") && entry(key)) return null;
+    if (options.includes("XX") && !entry(key)) return null;
     const ex = options.indexOf("EX"), px = options.indexOf("PX");
     const ttl = ex >= 0 ? options[ex + 1] * 1000 : px >= 0 ? Number(options[px + 1]) : Infinity;
     data.set(key, { value, until: Date.now() + ttl });
@@ -84,6 +85,13 @@ const COMMANDS = {
     data.delete(key);
     return value;
   },
+  RPUSH: (key, ...items) => container(key, () => []).push(...items),
+  LTRIM(key, from, to) {
+    const found = entry(key), end = Number(to) + 1;
+    if (found) found.value = found.value.slice(Number(from), end || undefined);
+    return "OK";
+  },
+  LRANGE: (key, from, to) => (entry(key)?.value ?? []).slice(Number(from), Number(to) + 1 || undefined),
   DEL: (...keys) => keys.filter(key => entry(key) && data.delete(key)).length,
   INCR(key) {
     const found = entry(key) ?? { value: "0", until: Infinity };

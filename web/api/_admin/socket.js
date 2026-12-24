@@ -2,6 +2,7 @@
 // call is a MULTI/EXEC transaction. Speaks RESP2.
 import net from "node:net";
 
+const PATIENCE_MS = 8000; // no answer for this long: give up on the connection
 let connection = null;
 
 /** One reply starting at `at`: [value, next position], or null if incomplete. */
@@ -37,6 +38,7 @@ function connect(path) {
     socket.destroy();
     for (const { reject } of waiting.splice(0)) reject(error);
   };
+  socket.setTimeout(PATIENCE_MS, () => waiting.length && close(new Error("redis does not answer")));
   socket.on("error", close);
   socket.on("close", () => close(new Error("redis closed the connection")));
   socket.on("data", chunk => {

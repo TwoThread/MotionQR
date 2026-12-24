@@ -35,8 +35,8 @@ async function faceOf(screen) {
 const sawScreen = screen => one("SET", `seen:${screen.id}`, Date.now(), "EX", 86400);
 
 const OPS = {
-  async "door.pair"({ input, ip, res }) {
-    await limit(`link:${ip}`, 30, 900);
+  async "door.pair"({ input, ip, net, res }) {
+    await limit(`link:${net}`, 30, 900);
     const link = await takeLink("pair", input);
     if (!link) throw new Refusal(410, "link_expired");
     const key = newToken();
@@ -73,8 +73,8 @@ const OPS = {
     return { state: "changed" };
   },
 
-  async "pass.enroll"({ input, ip }) {
-    await limit(`link:${ip}`, 30, 900);
+  async "pass.enroll"({ input, ip, net }) {
+    await limit(`link:${net}`, 30, 900);
     const publicKey = readPublicKey(input.publicKey);
     if (!publicKey) throw invalid("publicKey");
     const link = await takeLink("enroll", input);
@@ -89,8 +89,8 @@ const OPS = {
     });
   },
 
-  async "pass.enter"({ input, ip }) {
-    await limit(`pass-ip:${ip}`, 300, 60); // many phones can share one address
+  async "pass.enter"({ input, net }) {
+    await limit(`pass-ip:${net}`, 300, 60); // many phones can share one network
     const code = readCode(input.code);
     if (!code || typeof input.deviceId !== "string" || typeof input.signature !== "string") throw invalid("code");
     const device = await get("devices", input.deviceId);

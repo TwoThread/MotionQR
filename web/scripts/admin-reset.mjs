@@ -17,7 +17,7 @@ if (!admin) {
   console.error("No such account.");
   process.exit(1);
 }
-const token = await makeLink("reset", { id: admin.id, clearMfa: true }, RESET_S);
+const token = await makeLink("reset", { id: admin.id, clearMfa: true, epoch: admin.epoch }, RESET_S);
 await audit({ id: null, name: "admin-reset" }, "team.reset", admin.email, "mfa");
 console.log(`Open within an hour to choose a new password (this also turns two-step verification off):\n${new URL("/admin", site)}#link=${token}`);
 disconnect();
