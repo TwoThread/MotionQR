@@ -3,8 +3,9 @@ import qrcode from "/vendor/qrcode.mjs";
 import { api } from "./api.js";
 import { cloud } from "./cloud.js";
 import { h, logo, svg } from "./dom.js";
+import { hasPasskeys, usePasskey } from "./passkeys.js";
 import { send } from "./request.js";
-import { button, dialog, field, form, input, saveCsv, secretBox, showError, toast } from "./ui.js";
+import { busy, button, dialog, field, form, input, saveCsv, secretBox, showError, toast } from "./ui.js";
 
 const LAVENDER = { shape: "Cloud", motion: "Bloom", speed: 0.8, colors: { start: "#7c5fe0", end: "#b14fb0", background: "#d0c8ee" } };
 export const heroCloud = size => cloud(LAVENDER, { size, rest: 1300 }).node;
@@ -29,14 +30,16 @@ export const newPasswordPage = () => layout("Choose your password", "It replaces
 export const loginPage = () => layout("Welcome back", "Sign in to manage your screens and people.", form([
   field("email", "Email or username", input({ autocomplete: "username", autocapitalize: "none", spellcheck: "false", autofocus: true })),
   secret("password", "Password", { autocomplete: "current-password" }),
-], "Sign in", async values => { await send("/api/admin", "auth.login", values); reload(); }));
+], "Sign in", async values => { await send("/api/admin", "auth.login", values); reload(); }, passkeyButton()));
+
+const passkeyButton = () => hasPasskeys() && button("Use a passkey", { mark: "key", onclick: busy(async () => { await usePasskey(); reload(); }) });
 
 const codeInput = () => input({ autocomplete: "one-time-code", autofocus: true, maxlength: 20, class: "code-input", spellcheck: "false" });
 const signOut = async () => { await send("/api/admin", "auth.logout"); reload(); };
 
 export const codePage = () => layout("Two-step verification", "Enter the 6-digit code from your authenticator app, or a recovery code.", form([
   field("code", "Code", codeInput()),
-], "Continue", async values => { await send("/api/admin", "auth.verify", values); reload(); }, button("Back", { onclick: signOut })));
+], "Continue", async values => { await send("/api/admin", "auth.verify", values); reload(); }, [passkeyButton(), button("Back", { onclick: signOut })]));
 
 /** Someone followed an invitation or a reset link. */
 export async function linkPage(token) {

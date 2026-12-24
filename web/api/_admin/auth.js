@@ -11,13 +11,14 @@
 // sign-in from a new browser is noticed.
 import { checkPassword, hashPassword, matchTotp, newId, newRecoveryCodes, newToken, newTotpSecret, readablePassword, seal, sha256, unseal } from "./crypto.js";
 import { all, audit, auditFailure, exclusive, get, need, put, remove, settings } from "./data.js";
-import { Refusal, invalid } from "./errors.js";
+import { Refusal, invalid, missing } from "./errors.js";
 import { clearLimit, cookie, limit, setCookie } from "./http.js";
+import { ALGORITHMS, checkPasskey, newChallenge, readNewPasskey, siteOf } from "./passkeys.js";
 import { one, run } from "./redis.js";
 import { mayManage, permissionsOf } from "./roles.js";
 import { email, password, text, typed } from "./validate.js";
 
-const COOKIE = "__Host-mqadmin", KNOWN = "__Host-mqknown", KNOWN_S = 180 * 86400, MOST_KNOWN = 20;
+const COOKIE = "__Host-mqadmin", KNOWN = "__Host-mqknown", KNOWN_S = 180 * 86400, MOST_KNOWN = 20, MOST_PASSKEYS = 10;
 const IDLE_S = 30 * 60, ABSOLUTE_MS = 12 * 3600e3, SUDO_MS = 10 * 60e3, HALF_S = 5 * 60;
 export const INVITE_S = 48 * 3600, RESET_S = 3600;
 
@@ -92,8 +93,8 @@ async function saveAndContinue(ctx, admin) {
   await startSession(ctx, await put("admins", remember(ctx, admin)), "full");
 }
 
-export const publicAdmin = ({ id, email: mail, name, role, status, totp, createdAt, lastLoginAt, rev }) =>
-  ({ id, email: mail, name, role, status, mfa: Boolean(totp), createdAt, lastLoginAt, rev });
+export const publicAdmin = ({ id, email: mail, name, role, status, totp, passkeys = [], createdAt, lastLoginAt, rev }) =>
+  ({ id, email: mail, name, role, status, mfa: Boolean(totp), passkeys: passkeys.length, createdAt, lastLoginAt, rev });
 
 export const newAdmin = async ({ mail, name, role, secret }) => ({
   id: newId(), email: mail, name, role, status: "active", password: await hashPassword(secret),
@@ -268,10 +269,40 @@ export const openOps = {
     await exclusive(async () => {
       if (!(await takeLink("reset", input)) || !(await resetTarget(reset))) throw badLink();
       const admin = signOutEverywhere(await need("admins", known.id));
-      await put("admins", { ...admin, password: hash, mustChange: false, ...(reset.clearMfa && { totp: null, recovery: [] }) });
+      await put("admins", { ...admin, password: hash, mustChange: false, ...(reset.clearMfa && { totp: null, recovery: [], passkeys: [] }) });
       await audit(admin, "password.reset", "", "", ip);
     });
     // Sign in afterwards as usual, so two-step verification still applies.
+  },
+
+  async "auth.passkeyBegin"({ net, req }) {
+    await limit(`passkey:${net}`, 60, 900);
+    return { challenge: await newChallenge("sign-in"), rpId: siteOf(req).id };
+  },
+
+  /** Sign in with a passkey alone. Every refusal looks the same. */
+  async "auth.passkey"(ctx) {
+    const { input, ip, net, req } = ctx;
+    await limit(`passkey:${net}`, 60, 900);
+    const holds = ({ passkeys = [] }) => passkeys.find(({ id }) => id === input.id);
+    const admin = (await all("admins")).find(holds);
+    const count = await checkPasskey(input, admin && holds(admin), "sign-in", siteOf(req));
+    if (count === null || admin.status !== "active" || !admin.totp) {
+      await auditFailure(admin ?? { id: null, name: "" }, "passkey.failed", ip);
+      throw new Refusal(401, "bad_passkey");
+    }
+    // Devices that count their signatures never go back. Two copies of one key would.
+    const fresh = await exclusive(async () => {
+      const now = await need("admins", admin.id), passkey = holds(now);
+      if (!passkey || (count || passkey.count ? count <= passkey.count : false)) return false;
+      await put("admins", { ...now, passkeys: now.passkeys.map(other => (other === passkey ? { ...passkey, count, usedAt: Date.now() } : other)) });
+      return true;
+    });
+    if (!fresh) {
+      await audit(admin, "passkey.copied", "", "", ip);
+      throw new Refusal(401, "bad_passkey");
+    }
+    await signIn(ctx, admin, "passkey");
   },
 
   async "auth.logout"({ session, res }) {
@@ -348,8 +379,48 @@ export const ownOps = {
   async "me.mfaDisable"(ctx) {
     const { admin, ip } = ctx;
     await confirmPassword(ctx);
-    await exclusive(async () => saveAndContinue(ctx, { ...signOutEverywhere(await need("admins", admin.id)), totp: null, recovery: [] }));
+    await exclusive(async () => saveAndContinue(ctx, { ...signOutEverywhere(await need("admins", admin.id)), totp: null, recovery: [], passkeys: [] }));
     await audit(admin, "mfa.disabled", "", "", ip);
+  },
+
+  "me.passkeys": async ({ admin }) => ({ passkeys: (admin.passkeys ?? []).map(({ id, name, createdAt, usedAt }) => ({ id, name, createdAt, usedAt })) }),
+
+  /** Passkeys come on top of an authenticator app, so that losing a device locks nobody out. */
+  async "me.passkeyBegin"(ctx) {
+    needSudo(ctx);
+    const { admin, req } = ctx, { passkeys = [] } = admin;
+    if (!admin.totp) throw new Refusal(409, "mfa_first");
+    if (passkeys.length >= MOST_PASSKEYS) throw new Refusal(409, "too_many");
+    const { org } = await settings();
+    return { challenge: await newChallenge(`add:${admin.id}`), rpId: siteOf(req).id, org, userId: Buffer.from(admin.id).toString("base64url"), email: admin.email, name: admin.name, algorithms: ALGORITHMS, known: passkeys.map(({ id }) => id) };
+  },
+
+  async "me.passkeyAdd"(ctx) {
+    needSudo(ctx);
+    const { admin, input, ip, req } = ctx;
+    const name = text(input, "name", { max: 40 });
+    const passkey = await readNewPasskey(input, `add:${admin.id}`, siteOf(req));
+    if (!passkey) throw new Refusal(400, "bad_passkey");
+    await exclusive(async () => {
+      const now = await need("admins", admin.id), { passkeys = [] } = now;
+      if (!now.totp) throw new Refusal(409, "mfa_first");
+      if (passkeys.length >= MOST_PASSKEYS) throw new Refusal(409, "too_many");
+      if ((await all("admins")).some(other => other.passkeys?.some(({ id }) => id === passkey.id))) throw new Refusal(409, "conflict");
+      await put("admins", { ...now, passkeys: [...passkeys, { ...passkey, name, createdAt: Date.now(), usedAt: null }] });
+    });
+    await audit(admin, "passkey.added", name, "", ip);
+  },
+
+  async "me.passkeyRemove"(ctx) {
+    needSudo(ctx);
+    const { admin, input, ip } = ctx;
+    const gone = await exclusive(async () => {
+      const now = await need("admins", admin.id), found = now.passkeys?.find(({ id }) => id === input.id);
+      if (found) await put("admins", { ...now, passkeys: now.passkeys.filter(other => other !== found) });
+      return found;
+    });
+    if (!gone) throw missing();
+    await audit(admin, "passkey.removed", gone.name, "", ip);
   },
 
   async "me.signOutEverywhere"(ctx) {
